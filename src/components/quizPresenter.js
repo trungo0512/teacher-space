@@ -1,0 +1,1815 @@
+import { escapeHtml } from '../lib/markdown.js';
+import { getLang, onLangChange, renderLangToggleButton, t, toggleLang } from '../lib/i18n.js';
+import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
+import {
+  FREE_TEXT_MAX_WORDS,
+  QUIZ_TYPE_BY_ID,
+  QUIZ_TYPE_META,
+  convertQuestionType,
+  countWords,
+  createEmptyQuestion,
+  evaluateQuestionResponse,
+  loadQuiz,
+  normalizeClientQuizData,
+  saveQuiz,
+  validateQuestion
+} from '../lib/quizzes.js';
+
+function typeLabel(type) {
+  const info = QUIZ_TYPE_BY_ID[type] || QUIZ_TYPE_BY_ID.mcq_single;
+  return getLang() === 'en' ? info.labelEn : info.labelVi;
+}
+
+function deterministicShuffle(items, seedStr) {
+  const arr = [...items];
+  let seed = 2166136261;
+  const s = String(seedStr || '');
+  for (let i = 0; i < s.length; i += 1) {
+    seed ^= s.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    seed = Math.imul(seed ^ (seed >>> 15), 2246822519);
+    const j = Math.abs(seed) % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+const QUIZ_AI_PROMPT_VI = `Hay tao 1 bo Quiz dang JSON thuan (khong kem giai thich ben ngoai code block) dung cho tinh nang Import JSON cua Teacher Space.
+
+Yeu cau schema bat buoc:
+- Root object gom: "version": 1, "title", "subtitle", "questions": [...].
+- Ho tro 7 gia tri "type":
+  1. "mcq_single": dung 1 dap an ("isCorrect": true cho 1 option A/B/C/D).
+  2. "mcq_multi": chon 2+ dap an dung ("isCorrect": true cho nhieu options).
+  3. "true_false": 2 options id "true" (label "T") va "false" (label "F").
+  4. "matching": "matching": { "shuffleRight": true, "columnA": [{ "id": "a1", "text": "..." }], "columnB": [{ "id": "b1", "text": "..." }], "pairs": [{ "leftId": "a1", "rightId": "b1", "explanation": "..." }] }.
+  5. "fill_blank": "questionText" chua [1], [2]... kem "blanks": [{ "id": "b1", "label": "1", "acceptedAnswers": ["..."], "caseSensitive": false, "explanation": "..." }].
+  6. "short_answer": "shortAnswer": { "acceptedAnswers": ["..."], "caseSensitive": false, "maxWords": 2, "placeholder": "..." }.
+  7. "free_text": "writing": { "minWords": 20, "maxWords": 400, "sampleAnswer": "...", "rubricNotes": "..." }.
+- Moi cau hoi co: "id", "type", "instruction", "questionText", "points" (mac dinh 1), "generalExplanation".`;
+
+const QUIZ_AI_PROMPT_EN = `Generate a pure JSON Quiz (no prose outside the JSON block) ready for Teacher Space's Import JSON feature.
+
+Required schema:
+- Root object: { "version": 1, "title": "...", "subtitle": "...", "questions": [...] }.
+- Supported "type" values (7 types):
+  1. "mcq_single": 4 options (A-D), exactly one "isCorrect": true.
+  2. "mcq_multi": options (A-D), two or more "isCorrect": true.
+  3. "true_false": options with id "true" ("T") and "false" ("F").
+  4. "matching": "matching": { "shuffleRight": true, "columnA": [{ "id": "a1", "text": "..." }], "columnB": [{ "id": "b1", "text": "..." }], "pairs": [{ "leftId": "a1", "rightId": "b1", "explanation": "..." }] }.
+  5. "fill_blank": "questionText" uses [1], [2]... with "blanks": [{ "id": "b1", "label": "1", "acceptedAnswers": ["..."], "caseSensitive": false, "explanation": "..." }].
+  6. "short_answer": "shortAnswer": { "acceptedAnswers": ["..."], "caseSensitive": false, "maxWords": 2, "placeholder": "..." }.
+  7. "free_text": "writing": { "minWords": 20, "maxWords": 400, "sampleAnswer": "...", "rubricNotes": "..." }.
+- Every question includes: "id", "type", "instruction", "questionText", "points", "generalExplanation".`;
+
+const QUIZ_SAMPLE_JSON = JSON.stringify(
+  {
+    version: 1,
+    title: 'Sample Mini Check',
+    subtitle: 'All 7 supported question types',
+    questions: [
+      {
+        id: 'q-1',
+        type: 'mcq_single',
+        instruction: 'Choose ONE correct answer (A, B, C, or D).',
+        questionText: 'She ____ in Da Nang since 2019.',
+        points: 1,
+        options: [
+          { id: 'opt-a', label: 'A', text: 'has lived', isCorrect: true, explanation: 'Use present perfect with since + start point.' },
+          { id: 'opt-b', label: 'B', text: 'lived', isCorrect: false, explanation: 'Past simple is for finished actions.' },
+          { id: 'opt-c', label: 'C', text: 'lives', isCorrect: false, explanation: '' },
+          { id: 'opt-d', label: 'D', text: 'is living', isCorrect: false, explanation: '' }
+        ],
+        generalExplanation: 'Present perfect connects a past starting point to the present.'
+      },
+      {
+        id: 'q-2',
+        type: 'mcq_multi',
+        instruction: 'Choose ALL correct answers.',
+        questionText: 'Which TWO features strengthen a Task 2 body paragraph?',
+        points: 1,
+        options: [
+          { id: 'opt-a', label: 'A', text: 'Clear topic sentence', isCorrect: true, explanation: '' },
+          { id: 'opt-b', label: 'B', text: 'Memorized filler idioms', isCorrect: false, explanation: '' },
+          { id: 'opt-c', label: 'C', text: 'Logical example and result', isCorrect: true, explanation: '' }
+        ],
+        generalExplanation: ''
+      },
+      {
+        id: 'q-3',
+        type: 'true_false',
+        instruction: 'Decide whether the statement is TRUE or FALSE.',
+        questionText: 'Direct contradiction in Academic Reading should be marked FALSE.',
+        points: 1,
+        options: [
+          { id: 'true', label: 'T', text: 'True', isCorrect: true, explanation: '' },
+          { id: 'false', label: 'F', text: 'False', isCorrect: false, explanation: '' }
+        ],
+        generalExplanation: ''
+      },
+      {
+        id: 'q-4',
+        type: 'matching',
+        instruction: 'Match Column A with Column B.',
+        questionText: 'Match each essay part to its role.',
+        points: 1,
+        matching: {
+          shuffleRight: true,
+          columnA: [
+            { id: 'a1', text: 'Thesis statement' },
+            { id: 'a2', text: 'Topic sentence' }
+          ],
+          columnB: [
+            { id: 'b1', text: 'States central position in introduction' },
+            { id: 'b2', text: 'States main idea of a body paragraph' }
+          ],
+          pairs: [
+            { leftId: 'a1', rightId: 'b1', explanation: '' },
+            { leftId: 'a2', rightId: 'b2', explanation: '' }
+          ]
+        },
+        generalExplanation: ''
+      },
+      {
+        id: 'q-5',
+        type: 'fill_blank',
+        instruction: 'Fill in each blank [1], [2].',
+        questionText: 'Public transport can [1] traffic congestion if people [2] buses.',
+        points: 1,
+        blanks: [
+          { id: 'b1', label: '1', acceptedAnswers: ['reduce', 'ease'], caseSensitive: false, explanation: '' },
+          { id: 'b2', label: '2', acceptedAnswers: ['use', 'take'], caseSensitive: false, explanation: '' }
+        ],
+        generalExplanation: ''
+      },
+      {
+        id: 'q-6',
+        type: 'short_answer',
+        instruction: 'Write ONE WORD only.',
+        questionText: 'What noun describes a person who travels regularly between home and work?',
+        points: 1,
+        shortAnswer: {
+          acceptedAnswers: ['commuter'],
+          caseSensitive: false,
+          maxWords: 1,
+          placeholder: 'Type answer...'
+        },
+        generalExplanation: ''
+      },
+      {
+        id: 'q-7',
+        type: 'free_text',
+        instruction: 'Write a short response (max 400 words).',
+        questionText: 'Why do cities invest in metro lines?',
+        points: 1,
+        writing: {
+          minWords: 20,
+          maxWords: 400,
+          sampleAnswer: 'Metro rail moves more passengers reliably while reducing per-capita emissions.',
+          rubricNotes: 'Mention passenger capacity and congestion relief.'
+        },
+        generalExplanation: ''
+      }
+    ]
+  },
+  null,
+  2
+);
+
+export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopilot = null }) {
+  let destroyed = false;
+  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  applyGrid(true);
+  let mode = 'editor'; // 'editor' | 'preview'
+  let quiz = null;
+  let selectedIdx = 0;
+  let previewIdx = 0;
+  let previewShuffleSeed = Date.now();
+  let showSummary = false;
+  let guideOpen = false;
+  let saveState = 'saved'; // 'saved' | 'dirty' | 'saving' | 'error'
+  let saveErrorMsg = '';
+  let saveTimer = null;
+
+  const responsesByQid = new Map();
+  const checkedByQid = new Map();
+
+  function setSaveState(next, errMsg = '') {
+    saveState = next;
+    saveErrorMsg = errMsg;
+    const badge = rootEl.querySelector('#quiz-save-badge');
+    if (badge) {
+      badge.className = `quiz-save-badge ${next === 'dirty' ? 'is-dirty' : next === 'error' ? 'is-error' : ''}`;
+      badge.textContent =
+        next === 'saving'
+          ? t('saving')
+          : next === 'dirty'
+            ? t('unsaved')
+            : next === 'error'
+              ? `${t('saveError')}${errMsg ? `: ${errMsg}` : ''}`
+              : t('saved');
+    }
+  }
+
+  async function persistQuizNow() {
+    if (!quiz || destroyed) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    setSaveState('saving');
+    try {
+      const saved = await saveQuiz(slug, quiz);
+      if (destroyed) return;
+      if (saved?.quiz) quiz = saved.quiz;
+      setSaveState('saved');
+      const titleEl = rootEl.querySelector('#quiz-topbar-title');
+      if (titleEl) titleEl.textContent = quiz.title || slug;
+      const cntEl = rootEl.querySelector('#quiz-topbar-count');
+      if (cntEl) cntEl.textContent = t('quizQuestionsCount', { n: quiz.questions.length });
+    } catch (err) {
+      if (!destroyed) setSaveState('error', err?.message || '');
+    }
+  }
+
+  function scheduleSave() {
+    setSaveState('dirty');
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      persistQuizNow();
+    }, 1100);
+  }
+
+  function syncRailItemSnippet(idx) {
+    const q = quiz?.questions?.[idx];
+    if (!q) return;
+    const card = rootEl.querySelector(`.quiz-q-item[data-q-idx="${idx}"]`);
+    if (!card) return;
+    const snip = card.querySelector('.quiz-q-snippet');
+    if (snip) snip.textContent = q.questionText || t('quizFieldPromptPh');
+    const warns = validateQuestion(q);
+    let dot = card.querySelector('.quiz-q-warn-dot');
+    const topRight = card.querySelector('.quiz-q-item-top-right');
+    if (warns.length > 0 && !dot && topRight) {
+      dot = document.createElement('span');
+      dot.className = 'quiz-q-warn-dot';
+      topRight.prepend(dot);
+    } else if (warns.length === 0 && dot) {
+      dot.remove();
+    }
+    const warnBox = rootEl.querySelector('#quiz-editor-warn-box');
+    if (warnBox && idx === selectedIdx) {
+      if (warns.length === 0) {
+        warnBox.hidden = true;
+      } else {
+        warnBox.hidden = false;
+        warnBox.innerHTML = `<ul>${warns.map((w) => `<li>${escapeHtml(t(w))}</li>`).join('')}</ul>`;
+      }
+    }
+  }
+
+  function syncTopbarHtml() {
+    return `
+      <header class="quiz-topbar">
+        <div class="quiz-topbar-left">
+          <button type="button" class="ctrl-btn" data-action="back-library">${escapeHtml(t('backDecks'))}</button>
+          <div class="quiz-title-pill">
+            <span class="quiz-title-pill-name" id="quiz-topbar-title">${escapeHtml(quiz.title)}</span>
+            <span class="quiz-count-chip" id="quiz-topbar-count">${escapeHtml(t('quizQuestionsCount', { n: quiz.questions.length }))}</span>
+          </div>
+          <span class="quiz-save-badge ${saveState === 'dirty' ? 'is-dirty' : saveState === 'error' ? 'is-error' : ''}" id="quiz-save-badge">
+            ${escapeHtml(saveState === 'saving' ? t('saving') : saveState === 'dirty' ? t('unsaved') : saveState === 'error' ? t('saveError') : t('saved'))}
+          </span>
+        </div>
+
+        <div class="quiz-topbar-center">
+          <div class="quiz-mode-switch" role="tablist">
+            <button type="button" class="quiz-mode-btn ${mode === 'editor' ? 'is-active' : ''}" data-quiz-mode="editor">${escapeHtml(t('quizModeEditor'))}</button>
+            <button type="button" class="quiz-mode-btn ${mode === 'preview' ? 'is-active' : ''}" data-quiz-mode="preview">${escapeHtml(t('quizModePreview'))}</button>
+          </div>
+        </div>
+
+        <div class="quiz-topbar-right">
+          <button type="button" class="ctrl-btn" data-action="save-now">${escapeHtml(t('save'))}</button>
+          <label class="ctrl-btn" style="cursor:pointer;">
+            <span>${escapeHtml(t('quizImportJson'))}</span>
+            <input type="file" id="quiz-import-input" accept="application/json,.json" hidden>
+          </label>
+          <button type="button" class="ctrl-btn" data-action="export-json">${escapeHtml(t('quizExportJson'))}</button>
+          <button type="button" class="ctrl-btn ctrl-btn-icon" data-action="open-guide" title="${escapeHtml(getLang() === 'vi' ? 'Hướng dẫn Quiz & Prompt AI' : 'Quiz Guide & AI Prompt')}" aria-label="Quiz Guide">?</button>
+          ${renderLangToggleButton({ compact: true, id: 'quiz-lang-btn' })}
+          <div class="theme-swatch-row" role="group" aria-label="Palette">
+            ${THEMES.map(
+              (th) => `
+              <button
+                type="button"
+                class="theme-swatch-btn ${activeTheme === th.id ? 'is-active' : ''}"
+                data-theme="${th.id}"
+                style="--sw-accent: ${th.accent}; --sw-paper: ${th.paper};"
+                title="${escapeHtml(th.label)}"
+              ></button>`
+            ).join('')}
+          </div>
+          <button type="button" class="ctrl-btn apollo-trigger-btn" data-action="toggle-apollo">${escapeHtml(t('apolloShort'))}</button>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderTypeEditorSection(q) {
+    if (q.type === 'mcq_single' || q.type === 'mcq_multi') {
+      const isMulti = q.type === 'mcq_multi';
+      const opts = Array.isArray(q.options) ? q.options : [];
+      return `
+        <div class="quiz-subpanel">
+          <div class="quiz-field-row">
+            <span class="quiz-field-label">${escapeHtml(isMulti ? t('quizMultiRuleHint') : t('quizTrueFalseLabel'))}</span>
+            <button type="button" class="ctrl-btn" data-edit-action="add-option">${escapeHtml(t('quizAddOption'))}</button>
+          </div>
+          ${opts
+            .map(
+              (opt, oIdx) => `
+              <div class="quiz-opt-card ${opt.isCorrect ? 'is-correct-marked' : ''}" data-opt-idx="${oIdx}">
+                <div class="quiz-opt-main-row">
+                  <input
+                    type="${isMulti ? 'checkbox' : 'radio'}"
+                    name="correct-opt-${escapeHtml(q.id)}"
+                    ${opt.isCorrect ? 'checked' : ''}
+                    data-opt-correct="${oIdx}"
+                    title="Mark correct"
+                  >
+                  <span class="quiz-opt-letter">${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}</span>
+                  <input
+                    type="text"
+                    class="quiz-input"
+                    value="${escapeHtml(opt.text || '')}"
+                    placeholder="Option ${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}"
+                    data-opt-text="${oIdx}"
+                  >
+                  ${
+                    opts.length > 2
+                      ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-option" data-opt-idx="${oIdx}" title="${escapeHtml(t('quizRemoveOption'))}">×</button>`
+                      : ''
+                  }
+                </div>
+                <input
+                  type="text"
+                  class="quiz-input quiz-opt-expl-input"
+                  value="${escapeHtml(opt.explanation || '')}"
+                  placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                  data-opt-expl="${oIdx}"
+                >
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    if (q.type === 'true_false') {
+      const opts = Array.isArray(q.options) ? q.options : [];
+      return `
+        <div class="quiz-subpanel">
+          <span class="quiz-field-label">${escapeHtml(t('quizTrueFalseLabel'))}</span>
+          <div class="quiz-tf-grid">
+            ${opts
+              .map(
+                (opt, oIdx) => `
+                <div class="quiz-opt-card ${opt.isCorrect ? 'is-correct-marked' : ''}">
+                  <label class="quiz-check-pill" style="font-weight:600;">
+                    <input
+                      type="radio"
+                      name="tf-correct-${escapeHtml(q.id)}"
+                      ${opt.isCorrect ? 'checked' : ''}
+                      data-opt-correct="${oIdx}"
+                    >
+                    <span>${escapeHtml(opt.text || (opt.id === 'true' ? 'True' : 'False'))}</span>
+                  </label>
+                  <input
+                    type="text"
+                    class="quiz-input quiz-opt-expl-input"
+                    value="${escapeHtml(opt.explanation || '')}"
+                    placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                    data-opt-expl="${oIdx}"
+                  >
+                </div>
+              `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (q.type === 'matching') {
+      const m = q.matching || { shuffleRight: true, columnA: [], columnB: [], pairs: [] };
+      return `
+        <div class="quiz-subpanel">
+          <div class="quiz-match-columns">
+            <div class="quiz-match-col-list">
+              <div class="quiz-field-row">
+                <span class="quiz-field-label">${escapeHtml(t('quizMatchColA'))}</span>
+                <button type="button" class="quiz-mini-btn" data-edit-action="add-match-a">${escapeHtml(t('quizMatchAddLeft'))}</button>
+              </div>
+              ${m.columnA
+                .map(
+                  (item, idx) => `
+                  <div class="quiz-match-row">
+                    <span class="quiz-opt-letter">${idx + 1}</span>
+                    <input type="text" class="quiz-input" value="${escapeHtml(item.text || '')}" data-match-a-text="${idx}" placeholder="Column A item ${idx + 1}">
+                    ${m.columnA.length > 2 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-match-a" data-idx="${idx}">×</button>` : ''}
+                  </div>
+                `
+                )
+                .join('')}
+            </div>
+
+            <div class="quiz-match-col-list">
+              <div class="quiz-field-row">
+                <span class="quiz-field-label">${escapeHtml(t('quizMatchColB'))}</span>
+                <button type="button" class="quiz-mini-btn" data-edit-action="add-match-b">${escapeHtml(t('quizMatchAddRight'))}</button>
+              </div>
+              ${m.columnB
+                .map(
+                  (item, idx) => `
+                  <div class="quiz-match-row">
+                    <span class="quiz-opt-letter">${String.fromCharCode(65 + idx)}</span>
+                    <input type="text" class="quiz-input" value="${escapeHtml(item.text || '')}" data-match-b-text="${idx}" placeholder="Column B item ${String.fromCharCode(65 + idx)}">
+                    ${m.columnB.length > 2 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-match-b" data-idx="${idx}">×</button>` : ''}
+                  </div>
+                `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <label class="quiz-check-pill">
+            <input type="checkbox" ${m.shuffleRight !== false ? 'checked' : ''} data-match-shuffle>
+            <span>${escapeHtml(t('quizMatchShuffleRight'))}</span>
+          </label>
+
+          <span class="quiz-field-label">${escapeHtml(t('quizMatchPairs'))}</span>
+          ${m.pairs
+            .map((pair, pIdx) => {
+              const leftObj = m.columnA.find((a) => a.id === pair.leftId);
+              return `
+                <div class="quiz-pair-card">
+                  <div class="quiz-pair-map-row">
+                    <div style="font-size:13px;font-weight:600;">${pIdx + 1}. ${escapeHtml(leftObj?.text || `Item ${pIdx + 1}`)}</div>
+                    <span style="color:var(--ink-secondary);">-&gt;</span>
+                    <select class="quiz-select" data-match-pair-right="${pIdx}">
+                      <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
+                      ${m.columnB
+                        .map(
+                          (bItem, bIdx) =>
+                            `<option value="${escapeHtml(bItem.id)}" ${pair.rightId === bItem.id ? 'selected' : ''}>${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text || `B${bIdx + 1}`)}</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    class="quiz-input quiz-opt-expl-input"
+                    value="${escapeHtml(pair.explanation || '')}"
+                    placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                    data-match-pair-expl="${pIdx}"
+                  >
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+
+    if (q.type === 'fill_blank') {
+      const blanks = Array.isArray(q.blanks) ? q.blanks : [];
+      return `
+        <div class="quiz-subpanel">
+          <div class="quiz-field-row">
+            <span class="quiz-hint-line">${escapeHtml(t('quizBlankHint'))}</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="quiz-mini-btn" data-edit-action="insert-blank">${escapeHtml(t('quizBlankInsertBtn', { n: blanks.length + 1 }))}</button>
+              <button type="button" class="ctrl-btn" data-edit-action="add-blank">${escapeHtml(t('quizBlankAddBtn'))}</button>
+            </div>
+          </div>
+          ${blanks
+            .map(
+              (blk, bIdx) => `
+              <div class="quiz-opt-card">
+                <div class="quiz-opt-main-row">
+                  <span class="quiz-opt-letter">[${escapeHtml(blk.label || String(bIdx + 1))}]</span>
+                  <input
+                    type="text"
+                    class="quiz-input"
+                    value="${escapeHtml((blk.acceptedAnswers || []).join('; '))}"
+                    placeholder="${escapeHtml(t('quizBlankAcceptedPh'))}"
+                    data-blank-accepted="${bIdx}"
+                  >
+                  <label class="quiz-check-pill" style="white-space:nowrap;">
+                    <input type="checkbox" ${blk.caseSensitive ? 'checked' : ''} data-blank-case="${bIdx}">
+                    <span>Aa</span>
+                  </label>
+                  ${blanks.length > 1 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-blank" data-idx="${bIdx}">×</button>` : ''}
+                </div>
+                <input
+                  type="text"
+                  class="quiz-input quiz-opt-expl-input"
+                  value="${escapeHtml(blk.explanation || '')}"
+                  placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                  data-blank-expl="${bIdx}"
+                >
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    if (q.type === 'short_answer') {
+      const sa = q.shortAnswer || { acceptedAnswers: [], caseSensitive: false, maxWords: 0, placeholder: '' };
+      return `
+        <div class="quiz-subpanel">
+          <label class="quiz-field">
+            <span class="quiz-field-label">${escapeHtml(t('quizShortAccepted'))}</span>
+            <textarea class="quiz-textarea" style="min-height:66px;" placeholder="${escapeHtml(t('quizShortAcceptedPh'))}" data-short-accepted>${escapeHtml((sa.acceptedAnswers || []).join('\n'))}</textarea>
+          </label>
+          <div class="quiz-tf-grid">
+            <label class="quiz-field">
+              <span class="quiz-field-label">${escapeHtml(t('quizShortMaxWords'))}</span>
+              <input type="number" min="0" max="50" class="quiz-input" value="${Number(sa.maxWords) || 0}" data-short-maxwords>
+            </label>
+            <label class="quiz-field">
+              <span class="quiz-field-label">${escapeHtml(t('quizShortPhLabel'))}</span>
+              <input type="text" class="quiz-input" value="${escapeHtml(sa.placeholder || '')}" data-short-placeholder>
+            </label>
+          </div>
+          <label class="quiz-check-pill">
+            <input type="checkbox" ${sa.caseSensitive ? 'checked' : ''} data-short-case>
+            <span>${escapeHtml(t('quizCaseSensitive'))}</span>
+          </label>
+        </div>
+      `;
+    }
+
+    // free_text (strict max 400 words cap)
+    const w = q.writing || { maxWords: FREE_TEXT_MAX_WORDS, minWords: 0, sampleAnswer: '', rubricNotes: '' };
+    return `
+      <div class="quiz-subpanel">
+        <div class="quiz-tf-grid">
+          <label class="quiz-field">
+            <span class="quiz-field-label">${escapeHtml(t('quizFreeMaxWords'))}</span>
+            <input type="number" min="1" max="400" class="quiz-input" value="${Math.min(FREE_TEXT_MAX_WORDS, Number(w.maxWords) || FREE_TEXT_MAX_WORDS)}" data-free-maxwords>
+          </label>
+          <label class="quiz-field">
+            <span class="quiz-field-label">${escapeHtml(t('quizFreeMinWords'))}</span>
+            <input type="number" min="0" max="400" class="quiz-input" value="${Number(w.minWords) || 0}" data-free-minwords>
+          </label>
+        </div>
+        <label class="quiz-field">
+          <span class="quiz-field-label">${escapeHtml(t('quizFreeSample'))}</span>
+          <textarea class="quiz-textarea" rows="4" placeholder="${escapeHtml(t('quizFreeSamplePh'))}" data-free-sample>${escapeHtml(w.sampleAnswer || '')}</textarea>
+        </label>
+        <label class="quiz-field">
+          <span class="quiz-field-label">${escapeHtml(t('quizFreeRubric'))}</span>
+          <textarea class="quiz-textarea" rows="2" placeholder="${escapeHtml(t('quizFreeRubricPh'))}" data-free-rubric>${escapeHtml(w.rubricNotes || '')}</textarea>
+        </label>
+      </div>
+    `;
+  }
+
+  function renderEditorWorkspace() {
+    const questions = quiz.questions || [];
+    const safeIdx = Math.max(0, Math.min(questions.length - 1, selectedIdx));
+    selectedIdx = safeIdx;
+    const q = questions[safeIdx] || null;
+    const warns = q ? validateQuestion(q) : [];
+
+    return `
+      <div class="quiz-editor-grid">
+        <aside class="quiz-rail" aria-label="Quiz Questions">
+          <div class="quiz-meta-box">
+            <input type="text" class="quiz-input" id="quiz-meta-title" value="${escapeHtml(quiz.title || '')}" placeholder="${escapeHtml(t('phQuizTitle'))}">
+            <input type="text" class="quiz-input" id="quiz-meta-sub" value="${escapeHtml(quiz.subtitle || '')}" placeholder="${escapeHtml(t('phQuizSub'))}" style="font-size:12.5px;padding:7px 10px;">
+          </div>
+
+          <div class="quiz-rail-head">
+            <span>${escapeHtml(t('quizQuestionsList'))}</span>
+            <span>${questions.length}</span>
+          </div>
+
+          <div class="quiz-q-list">
+            ${
+              questions.length === 0
+                ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
+                : questions
+                    .map((item, idx) => {
+                      const info = QUIZ_TYPE_BY_ID[item.type] || QUIZ_TYPE_BY_ID.mcq_single;
+                      const itemWarns = validateQuestion(item);
+                      return `
+                        <div class="quiz-q-item ${idx === safeIdx ? 'is-selected' : ''}" data-q-idx="${idx}">
+                          <div class="quiz-q-item-top">
+                            <span class="quiz-q-num">#${String(idx + 1).padStart(2, '0')}</span>
+                            <span class="quiz-q-item-top-right" style="display:inline-flex;align-items:center;gap:5px;">
+                              ${itemWarns.length > 0 ? '<span class="quiz-q-warn-dot" title="Incomplete"></span>' : ''}
+                              <span class="quiz-type-badge">${escapeHtml(info.code)}</span>
+                            </span>
+                          </div>
+                          <div class="quiz-q-snippet">${escapeHtml(item.questionText || t('quizFieldPromptPh'))}</div>
+                          <div class="quiz-q-item-actions">
+                            <button type="button" class="quiz-mini-btn" data-q-move="-1" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveUp'))}">↑</button>
+                            <button type="button" class="quiz-mini-btn" data-q-move="1" data-idx="${idx}" ${idx === questions.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveDown'))}">↓</button>
+                            <button type="button" class="quiz-mini-btn" data-q-dup="${idx}" title="${escapeHtml(t('quizDuplicate'))}">⧉</button>
+                            <button type="button" class="quiz-mini-btn is-danger" data-q-del="${idx}" title="${escapeHtml(t('delete'))}">×</button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
+          </div>
+
+          <div class="quiz-add-picker">
+            <span class="quiz-rail-head">${escapeHtml(t('quizAddQuestion'))}</span>
+            <div class="quiz-add-grid">
+              ${QUIZ_TYPE_META.map(
+                (tp) => `
+                <button type="button" class="quiz-add-type-btn" data-add-qtype="${tp.id}">
+                  <span class="quiz-type-badge">${escapeHtml(tp.code)}</span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getLang() === 'en' ? tp.labelEn : tp.labelVi)}</span>
+                </button>`
+              ).join('')}
+            </div>
+          </div>
+        </aside>
+
+        <main class="quiz-editor-main">
+          ${
+            !q
+              ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
+              : `
+                <div class="quiz-form-header">
+                  <div class="quiz-type-pills" role="group" aria-label="${escapeHtml(t('quizFieldType'))}">
+                    ${QUIZ_TYPE_META.map(
+                      (tp) => `
+                      <button type="button" class="quiz-type-pill-btn ${q.type === tp.id ? 'is-active' : ''}" data-change-qtype="${tp.id}">
+                        ${escapeHtml(tp.code)} · ${escapeHtml(getLang() === 'en' ? tp.labelEn : tp.labelVi)}
+                      </button>`
+                    ).join('')}
+                  </div>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;">
+                    <span>${escapeHtml(t('quizFieldPoints'))}</span>
+                    <input type="number" min="0" max="100" step="0.5" class="quiz-input" id="quiz-q-points" value="${Number(q.points) ?? 1}" style="width:74px;padding:6px 8px;">
+                  </label>
+                </div>
+
+                <div class="quiz-warn-box" id="quiz-editor-warn-box" ${warns.length === 0 ? 'hidden' : ''}>
+                  <ul>${warns.map((w) => `<li>${escapeHtml(t(w))}</li>`).join('')}</ul>
+                </div>
+
+                <label class="quiz-field">
+                  <div class="quiz-field-row">
+                    <span class="quiz-field-label">${escapeHtml(t('quizFieldInstruction'))}</span>
+                    <button type="button" class="quiz-mini-btn" data-edit-action="reset-instr">${escapeHtml(t('quizUseDefaultInstr'))}</button>
+                  </div>
+                  <input type="text" class="quiz-input" id="quiz-q-instruction" value="${escapeHtml(q.instruction || '')}" placeholder="${escapeHtml(t('quizFieldInstructionPh'))}">
+                </label>
+
+                <label class="quiz-field">
+                  <span class="quiz-field-label">${escapeHtml(t('quizFieldPrompt'))}</span>
+                  <textarea class="quiz-textarea" id="quiz-q-prompt" rows="3" placeholder="${escapeHtml(t('quizFieldPromptPh'))}">${escapeHtml(q.questionText || '')}</textarea>
+                </label>
+
+                ${renderTypeEditorSection(q)}
+
+                <label class="quiz-field">
+                  <span class="quiz-field-label">${escapeHtml(t('quizFieldGeneralExpl'))}</span>
+                  <textarea class="quiz-textarea" id="quiz-q-general-expl" rows="3" placeholder="${escapeHtml(t('quizFieldGeneralExplPh'))}">${escapeHtml(q.generalExplanation || '')}</textarea>
+                </label>
+              `
+          }
+        </main>
+      </div>
+    `;
+  }
+
+  function renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes) {
+    const raw = String(q.questionText || '');
+    const blanks = Array.isArray(q.blanks) ? q.blanks : [];
+    let autoIdx = 0;
+    const usedBlankIds = new Set();
+
+    const tokens = raw.split(/(\[\d+\]|_{3,})/g);
+    const renderedParts = tokens.map((part) => {
+      const mNum = part.match(/^\[(\d+)\]$/);
+      if (mNum) {
+        const labelStr = mNum[1];
+        const bObj = blanks.find((b) => String(b.label) === labelStr) || blanks[Number(labelStr) - 1];
+        if (!bObj) return escapeHtml(part);
+        usedBlankIds.add(bObj.id);
+        const val = String((respMap && respMap[bObj.id]) || '');
+        const bOk = evalRes?.details?.blankResults?.[bObj.id];
+        const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
+        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
+      }
+      if (/^_{3,}$/.test(part)) {
+        const bObj = blanks[autoIdx++];
+        if (!bObj) return escapeHtml(part);
+        usedBlankIds.add(bObj.id);
+        const val = String((respMap && respMap[bObj.id]) || '');
+        const bOk = evalRes?.details?.blankResults?.[bObj.id];
+        const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
+        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
+      }
+      return escapeHtml(part);
+    });
+
+    const extraBlanks = blanks.filter((b) => !usedBlankIds.has(b.id));
+    return {
+      inlineHtml: renderedParts.join(''),
+      extraBlanks
+    };
+  }
+
+  function renderPreviewWorkspace() {
+    const questions = quiz.questions || [];
+    if (questions.length === 0) {
+      return `
+        <div class="quiz-preview-wrap">
+          <div class="quiz-summary-card">
+            <p>${escapeHtml(t('quizNoQuestions'))}</p>
+            <button type="button" class="ctrl-btn is-active" data-quiz-mode="editor">${escapeHtml(t('quizBackToEditor'))}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (showSummary) {
+      let earned = 0;
+      let possible = 0;
+      let writingCount = 0;
+      for (const qItem of questions) {
+        if (qItem.type === 'free_text') {
+          writingCount += 1;
+          continue;
+        }
+        const mPts = Number(qItem.points) > 0 ? Number(qItem.points) : 1;
+        possible += mPts;
+        const checked = checkedByQid.get(qItem.id);
+        if (checked) earned += Number(checked.score) || 0;
+      }
+      return `
+        <div class="quiz-preview-wrap">
+          <div class="quiz-summary-card">
+            <span class="quiz-type-badge">QUIZ SUMMARY</span>
+            <h2 style="margin:0;font-family:var(--font-serif);font-size:28px;">${escapeHtml(t('quizSummaryTitle'))}</h2>
+            <div class="quiz-summary-score">${earned} / ${possible}</div>
+            <div class="quiz-hint-line">${escapeHtml(t('quizSummaryAutoScore'))}</div>
+            ${writingCount > 0 ? `<div class="quiz-hint-line">${escapeHtml(t('quizSummaryWritingCount', { n: writingCount }))}</div>` : ''}
+            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:8px;">
+              <button type="button" class="ctrl-btn is-active" data-prev-action="retry-all">${escapeHtml(t('quizRetryAll'))}</button>
+              <button type="button" class="ctrl-btn" data-quiz-mode="editor">${escapeHtml(t('quizBackToEditor'))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const safeIdx = Math.max(0, Math.min(questions.length - 1, previewIdx));
+    previewIdx = safeIdx;
+    const q = questions[safeIdx];
+    const response = responsesByQid.get(q.id);
+    const evalRes = checkedByQid.get(q.id) || null;
+    const isChecked = Boolean(evalRes);
+    const maxPts = Number(q.points) > 0 ? Number(q.points) : 1;
+
+    let bodyHtml = '';
+
+    if (q.type === 'mcq_single' || q.type === 'mcq_multi' || q.type === 'true_false') {
+      const isMulti = q.type === 'mcq_multi';
+      const isShuffleMcq = q.type === 'mcq_single' || q.type === 'mcq_multi';
+      const displayOptions = isShuffleMcq
+        ? deterministicShuffle(q.options || [], `${previewShuffleSeed}:${slug}:${q.id}`)
+        : q.options || [];
+      const chosenSet = new Set(
+        isMulti ? (Array.isArray(response) ? response : []) : response ? [String(response)] : []
+      );
+      bodyHtml = `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-preview-options">
+          ${displayOptions
+            .map((opt, idx) => {
+              const displayLetter = isShuffleMcq ? String.fromCharCode(65 + (idx % 26)) : opt.label || '';
+              const isChosen = chosenSet.has(opt.id);
+              let cls = isChosen ? 'is-selected' : '';
+              if (isChecked) {
+                if (opt.isCorrect) cls = 'is-revealed-correct';
+                else if (isChosen && !opt.isCorrect) cls = 'is-revealed-wrong';
+              }
+              const showOptExpl = isChecked && String(opt.explanation || '').trim().length > 0;
+              return `
+                <button type="button" class="quiz-choice-btn ${cls}" data-prev-choice="${escapeHtml(opt.id)}" ${isChecked ? 'disabled' : ''}>
+                  <div class="quiz-choice-row">
+                    <span class="quiz-opt-letter">${escapeHtml(displayLetter)}</span>
+                    <span>${escapeHtml(opt.text || '')}</span>
+                  </div>
+                  ${showOptExpl ? `<div class="quiz-sub-expl-note">${escapeHtml(opt.explanation)}</div>` : ''}
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (q.type === 'matching') {
+      const m = q.matching || { shuffleRight: true, columnA: [], columnB: [], pairs: [] };
+      const colBOrdered = m.shuffleRight !== false ? deterministicShuffle(m.columnB, `${slug}:${q.id}`) : m.columnB;
+      const respMap = response && typeof response === 'object' ? response : {};
+      bodyHtml = `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-match-preview-grid">
+          <div class="quiz-match-preview-left">
+            ${m.columnA
+              .map((aItem, idx) => {
+                const pair = m.pairs.find((p) => p.leftId === aItem.id);
+                const selectedRight = respMap[aItem.id] || '';
+                const pairOk = evalRes?.details?.pairResults?.[aItem.id];
+                const slotCls = isChecked ? (pairOk ? 'is-correct' : 'is-incorrect') : '';
+                const correctBIdx = colBOrdered.findIndex((b) => b.id === pair?.rightId);
+                const correctB = correctBIdx >= 0 ? colBOrdered[correctBIdx] : null;
+                const showPairExpl = isChecked && String(pair?.explanation || '').trim().length > 0;
+                return `
+                  <div class="quiz-match-slot ${slotCls}">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                      <strong style="font-size:14px;">${idx + 1}. ${escapeHtml(aItem.text)}</strong>
+                      <select class="quiz-select" style="max-width:290px;" data-prev-match="${escapeHtml(aItem.id)}" ${isChecked ? 'disabled' : ''}>
+                        <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
+                        ${colBOrdered
+                          .map(
+                            (bItem, bIdx) =>
+                              `<option value="${escapeHtml(bItem.id)}" ${selectedRight === bItem.id ? 'selected' : ''}>${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text)}</option>`
+                          )
+                          .join('')}
+                      </select>
+                    </div>
+                    ${
+                      isChecked && !pairOk && correctB
+                        ? `<div class="quiz-hint-line" style="color:#15803D;">Correct: ${String.fromCharCode(65 + correctBIdx)}. ${escapeHtml(correctB.text)}</div>`
+                        : ''
+                    }
+                    ${showPairExpl ? `<div class="quiz-sub-expl-note" style="margin-left:0;">${escapeHtml(pair.explanation)}</div>` : ''}
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="quiz-match-preview-right">
+            <span class="quiz-field-label">${escapeHtml(t('quizMatchColB'))}</span>
+            ${colBOrdered
+              .map(
+                (bItem, bIdx) => `
+                <div class="quiz-match-bank-card">
+                  <span class="quiz-opt-letter">${String.fromCharCode(65 + bIdx)}</span>
+                  <span>${escapeHtml(bItem.text)}</span>
+                </div>
+              `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    } else if (q.type === 'fill_blank') {
+      const respMap = response && typeof response === 'object' ? response : {};
+      const { inlineHtml, extraBlanks } = renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes);
+      const blanksWithDetails = (q.blanks || []).filter((b) => isChecked);
+      bodyHtml = `
+        <div class="quiz-prompt-display">${inlineHtml}</div>
+        ${
+          extraBlanks.length > 0
+            ? `<div class="quiz-preview-options">
+                ${extraBlanks
+                  .map(
+                    (bObj) => `
+                    <label class="quiz-opt-main-row">
+                      <span class="quiz-opt-letter">[${escapeHtml(bObj.label)}]</span>
+                      <input type="text" class="quiz-input" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(respMap[bObj.id] || '')}" ${isChecked ? 'disabled' : ''}>
+                    </label>
+                  `
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${
+          isChecked
+            ? `<div class="quiz-subpanel">
+                ${blanksWithDetails
+                  .map((bObj) => {
+                    const ok = evalRes?.details?.blankResults?.[bObj.id];
+                    const hasExpl = String(bObj.explanation || '').trim().length > 0;
+                    return `
+                      <div class="quiz-opt-card ${ok ? 'is-correct-marked' : ''}">
+                        <div style="font-size:13px;">
+                          <strong>[${escapeHtml(bObj.label)}]</strong>
+                          ${ok ? '<span style="color:#15803D;">OK</span>' : `<span style="color:#DC2626;">Answer: ${escapeHtml((bObj.acceptedAnswers || []).join(' / '))}</span>`}
+                        </div>
+                        ${hasExpl ? `<div class="quiz-hint-line">${escapeHtml(bObj.explanation)}</div>` : ''}
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+      `;
+    } else if (q.type === 'short_answer') {
+      const sa = q.shortAnswer || {};
+      const val = typeof response === 'string' ? response : '';
+      const words = countWords(val);
+      const maxW = Number(sa.maxWords) || 0;
+      const overLimit = maxW > 0 && words > maxW;
+      bodyHtml = `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-field">
+          <input
+            type="text"
+            class="quiz-input"
+            id="quiz-prev-short-input"
+            value="${escapeHtml(val)}"
+            placeholder="${escapeHtml(sa.placeholder || 'Type your answer...')}"
+            ${isChecked ? 'disabled' : ''}
+          >
+          ${
+            maxW > 0
+              ? `<div class="quiz-word-counter-row">
+                  <span class="quiz-word-badge ${overLimit ? 'is-over' : ''}" id="quiz-prev-word-badge">${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}</span>
+                </div>`
+              : ''
+          }
+          ${
+            isChecked && evalRes.status !== 'correct'
+              ? `<div class="quiz-hint-line" style="color:#15803D;">Accepted: ${escapeHtml((sa.acceptedAnswers || []).join(' / '))}</div>`
+              : ''
+          }
+        </div>
+      `;
+    } else if (q.type === 'free_text') {
+      const w = q.writing || {};
+      const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(w.maxWords) || FREE_TEXT_MAX_WORDS));
+      const val = typeof response === 'string' ? response : '';
+      const words = countWords(val);
+      const overLimit = words > maxW;
+      const nearLimit = !overLimit && words >= Math.floor(maxW * 0.85);
+      bodyHtml = `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-field">
+          <textarea
+            class="quiz-textarea"
+            id="quiz-prev-freetext-input"
+            rows="7"
+            placeholder="Write your response here (maximum ${maxW} words)..."
+            ${isChecked ? 'disabled' : ''}
+          >${escapeHtml(val)}</textarea>
+          <div class="quiz-word-counter-row">
+            <span class="quiz-word-badge ${overLimit ? 'is-over' : nearLimit ? 'is-near' : ''}" id="quiz-prev-word-badge">
+              ${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}
+            </span>
+            ${overLimit ? `<span class="quiz-hint-line" style="color:#DC2626;" id="quiz-prev-over-msg">${escapeHtml(t('quizOverLimitWarn', { max: maxW }))}</span>` : '<span id="quiz-prev-over-msg"></span>'}
+          </div>
+        </div>
+        ${
+          isChecked && (w.sampleAnswer || w.rubricNotes)
+            ? `<div class="quiz-subpanel">
+                ${w.sampleAnswer ? `<div><strong>${escapeHtml(t('quizFreeSample'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13.5px;line-height:1.5;">${escapeHtml(w.sampleAnswer)}</div></div>` : ''}
+                ${w.rubricNotes ? `<div><strong>${escapeHtml(t('quizFreeRubric'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13px;color:var(--ink-secondary);">${escapeHtml(w.rubricNotes)}</div></div>` : ''}
+              </div>`
+            : ''
+        }
+      `;
+    }
+
+    const freeOverBlocked =
+      q.type === 'free_text' &&
+      countWords(typeof response === 'string' ? response : '') >
+        Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(q.writing?.maxWords) || FREE_TEXT_MAX_WORDS));
+
+    return `
+      <div class="quiz-preview-wrap">
+        <div class="quiz-progress-bar">
+          <div class="quiz-progress-dots">
+            ${questions
+              .map((qItem, idx) => {
+                const c = checkedByQid.get(qItem.id);
+                const statusCls = c ? (c.status === 'correct' ? 'is-correct' : c.status === 'incorrect' ? 'is-incorrect' : '') : '';
+                return `<button type="button" class="quiz-dot-btn ${idx === safeIdx ? 'is-current' : ''} ${statusCls}" data-prev-jump="${idx}">${idx + 1}</button>`;
+              })
+              .join('')}
+          </div>
+          <span class="quiz-count-chip" style="border-left:0;">${safeIdx + 1} / ${questions.length}</span>
+        </div>
+
+        <article class="quiz-stage-card">
+          <div class="quiz-stage-meta">
+            <span class="quiz-type-badge">${escapeHtml(typeLabel(q.type))}</span>
+            <span class="quiz-count-chip" style="border-left:0;">${maxPts} pt</span>
+          </div>
+
+          ${q.instruction ? `<div class="quiz-instruction-banner">${escapeHtml(q.instruction)}</div>` : ''}
+
+          ${bodyHtml}
+
+          ${
+            isChecked
+              ? `<div class="quiz-verdict-banner is-${evalRes.status}">
+                  <span>${escapeHtml(
+                    evalRes.status === 'correct'
+                      ? t('quizStatusCorrect')
+                      : evalRes.status === 'review'
+                        ? t('quizStatusReview')
+                        : t('quizStatusIncorrect')
+                  )}</span>
+                  ${evalRes.status !== 'review' ? `<span>${escapeHtml(t('quizScoreLabel', { s: evalRes.score, m: evalRes.maxScore }))}</span>` : ''}
+                </div>`
+              : ''
+          }
+
+          ${
+            isChecked && String(q.generalExplanation || '').trim()
+              ? `<div class="quiz-general-expl-card">
+                  <strong>${escapeHtml(t('quizFieldGeneralExpl'))}</strong>
+                  <div>${escapeHtml(q.generalExplanation)}</div>
+                </div>`
+              : ''
+          }
+
+          <div class="quiz-stage-footer">
+            <div style="display:flex;gap:8px;">
+              ${
+                !isChecked
+                  ? `<button type="button" class="ctrl-btn is-active" id="quiz-prev-check-btn" data-prev-action="check" ${freeOverBlocked ? 'disabled' : ''}>${escapeHtml(t('quizCheckAnswer'))}</button>`
+                  : `<button type="button" class="ctrl-btn" data-prev-action="reset-q">${escapeHtml(t('quizResetAnswer'))}</button>`
+              }
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="ctrl-btn" data-prev-action="prev-q" ${safeIdx === 0 ? 'disabled' : ''}>${escapeHtml(t('quizPrevQuestion'))}</button>
+              ${
+                safeIdx < questions.length - 1
+                  ? `<button type="button" class="ctrl-btn is-active" data-prev-action="next-q">${escapeHtml(t('quizNextQuestion'))}</button>`
+                  : `<button type="button" class="ctrl-btn is-active" data-prev-action="summary">${escapeHtml(t('quizFinishSummary'))}</button>`
+              }
+            </div>
+          </div>
+        </article>
+      </div>
+    `;
+  }
+
+  function bindTopbarAndWorkspaceEvents() {
+    rootEl.querySelector('[data-action="back-library"]')?.addEventListener('click', () => {
+      onBackToLauncher?.();
+    });
+    rootEl.querySelector('[data-action="save-now"]')?.addEventListener('click', () => {
+      persistQuizNow();
+    });
+    rootEl.querySelector('[data-action="export-json"]')?.addEventListener('click', () => {
+      if (!quiz) return;
+      const blob = new Blob([JSON.stringify(quiz, null, 2) + '\n'], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug || 'quiz'}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    rootEl.querySelector('#quiz-import-input')?.addEventListener('change', async (e) => {
+      const file = e.currentTarget.files?.[0];
+      e.currentTarget.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.questions)) {
+          window.alert(t('quizImportError'));
+          return;
+        }
+        quiz = normalizeClientQuizData(parsed, quiz.title || slug);
+        selectedIdx = 0;
+        previewIdx = 0;
+        responsesByQid.clear();
+        checkedByQid.clear();
+        await persistQuizNow();
+        render();
+        window.alert(t('quizImportedOk'));
+      } catch {
+        window.alert(t('quizImportError'));
+      }
+    });
+    rootEl.querySelector('[data-action="toggle-lang"]')?.addEventListener('click', () => {
+      toggleLang();
+    });
+    rootEl.querySelector('[data-action="open-guide"]')?.addEventListener('click', () => {
+      guideOpen = true;
+      render();
+    });
+    rootEl.querySelectorAll('[data-action="close-guide"]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target !== el) return;
+        guideOpen = false;
+        render();
+      });
+    });
+    rootEl.querySelectorAll('[data-guide-copy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const kind = btn.dataset.guideCopy;
+        const text =
+          kind === 'prompt'
+            ? getLang() === 'vi'
+              ? QUIZ_AI_PROMPT_VI
+              : QUIZ_AI_PROMPT_EN
+            : QUIZ_SAMPLE_JSON;
+        try {
+          await navigator.clipboard.writeText(text);
+          const orig = btn.textContent;
+          btn.textContent = getLang() === 'vi' ? 'Đã sao chép!' : 'Copied!';
+          setTimeout(() => {
+            if (!destroyed) btn.textContent = orig;
+          }, 1400);
+        } catch {
+          window.alert(text);
+        }
+      });
+    });
+    rootEl.querySelectorAll('[data-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeTheme = applyTheme(btn.dataset.theme);
+        render();
+      });
+    });
+    rootEl.querySelector('[data-action="toggle-apollo"]')?.addEventListener('click', () => {
+      apolloCopilot?.toggle();
+    });
+    rootEl.querySelectorAll('[data-quiz-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.quizMode;
+        if (nextMode === mode) return;
+        mode = nextMode;
+        if (nextMode === 'preview') {
+          previewShuffleSeed = Date.now();
+        }
+        showSummary = false;
+        previewIdx = selectedIdx;
+        render();
+      });
+    });
+
+    if (mode === 'editor') {
+      bindEditorEvents();
+    } else {
+      bindPreviewEvents();
+    }
+  }
+
+  function bindEditorEvents() {
+    const questions = quiz.questions || [];
+    const q = questions[selectedIdx];
+
+    rootEl.querySelector('#quiz-meta-title')?.addEventListener('input', (e) => {
+      quiz.title = e.target.value;
+      const topTitle = rootEl.querySelector('#quiz-topbar-title');
+      if (topTitle) topTitle.textContent = quiz.title || slug;
+      scheduleSave();
+    });
+    rootEl.querySelector('#quiz-meta-sub')?.addEventListener('input', (e) => {
+      quiz.subtitle = e.target.value;
+      scheduleSave();
+    });
+
+    rootEl.querySelectorAll('.quiz-q-item').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const idx = Number(card.dataset.qIdx);
+        if (Number.isInteger(idx) && idx !== selectedIdx) {
+          selectedIdx = idx;
+          render();
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('[data-q-move]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.idx);
+        const dir = Number(btn.dataset.qMove);
+        const target = idx + dir;
+        if (target < 0 || target >= questions.length) return;
+        const [item] = questions.splice(idx, 1);
+        questions.splice(target, 0, item);
+        selectedIdx = target;
+        scheduleSave();
+        render();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-q-dup]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.qDup);
+        const src = questions[idx];
+        if (!src) return;
+        const copy = JSON.parse(JSON.stringify(src));
+        copy.id = `q-${Date.now().toString(36)}`;
+        questions.splice(idx + 1, 0, copy);
+        selectedIdx = idx + 1;
+        scheduleSave();
+        render();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-q-del]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.qDel);
+        questions.splice(idx, 1);
+        if (selectedIdx >= questions.length) selectedIdx = Math.max(0, questions.length - 1);
+        scheduleSave();
+        render();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-add-qtype]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextQ = createEmptyQuestion(btn.dataset.addQtype, getLang());
+        questions.push(nextQ);
+        selectedIdx = questions.length - 1;
+        scheduleSave();
+        render();
+      });
+    });
+
+    if (!q) return;
+
+    rootEl.querySelectorAll('[data-change-qtype]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextType = btn.dataset.changeQtype;
+        if (nextType === q.type) return;
+        questions[selectedIdx] = convertQuestionType(q, nextType, getLang());
+        scheduleSave();
+        render();
+      });
+    });
+
+    rootEl.querySelector('#quiz-q-points')?.addEventListener('input', (e) => {
+      q.points = Math.max(0, Number(e.target.value) || 0);
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-edit-action="reset-instr"]')?.addEventListener('click', () => {
+      const meta = QUIZ_TYPE_BY_ID[q.type];
+      q.instruction = getLang() === 'en' ? meta.defaultInstructionEn : meta.defaultInstructionVi;
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelector('#quiz-q-instruction')?.addEventListener('input', (e) => {
+      q.instruction = e.target.value;
+      scheduleSave();
+    });
+    rootEl.querySelector('#quiz-q-prompt')?.addEventListener('input', (e) => {
+      q.questionText = e.target.value;
+      syncRailItemSnippet(selectedIdx);
+      scheduleSave();
+    });
+    rootEl.querySelector('#quiz-q-general-expl')?.addEventListener('input', (e) => {
+      q.generalExplanation = e.target.value;
+      scheduleSave();
+    });
+
+    // MCQ & True/False
+    rootEl.querySelectorAll('[data-opt-correct]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const oIdx = Number(inp.dataset.optCorrect);
+        if (q.type === 'mcq_multi') {
+          q.options[oIdx].isCorrect = inp.checked;
+        } else {
+          q.options.forEach((opt, i) => {
+            opt.isCorrect = i === oIdx;
+          });
+        }
+        scheduleSave();
+        render();
+      });
+    });
+    rootEl.querySelectorAll('[data-opt-text]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const oIdx = Number(inp.dataset.optText);
+        q.options[oIdx].text = inp.value;
+        syncRailItemSnippet(selectedIdx);
+        scheduleSave();
+      });
+    });
+    rootEl.querySelectorAll('[data-opt-expl]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const oIdx = Number(inp.dataset.optExpl);
+        q.options[oIdx].explanation = inp.value;
+        scheduleSave();
+      });
+    });
+    rootEl.querySelector('[data-edit-action="add-option"]')?.addEventListener('click', () => {
+      const nextIdx = q.options.length;
+      q.options.push({
+        id: `opt-${Date.now().toString(36)}`,
+        label: String.fromCharCode(65 + (nextIdx % 26)),
+        text: '',
+        isCorrect: false,
+        explanation: ''
+      });
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelectorAll('[data-edit-action="remove-option"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const oIdx = Number(btn.dataset.optIdx);
+        if (q.options.length <= 2) return;
+        q.options.splice(oIdx, 1);
+        q.options.forEach((opt, i) => {
+          opt.label = String.fromCharCode(65 + (i % 26));
+        });
+        scheduleSave();
+        render();
+      });
+    });
+
+    // Matching
+    rootEl.querySelectorAll('[data-match-a-text]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.matchAText);
+        q.matching.columnA[idx].text = inp.value;
+        syncRailItemSnippet(selectedIdx);
+        scheduleSave();
+      });
+    });
+    rootEl.querySelectorAll('[data-match-b-text]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.matchBText);
+        q.matching.columnB[idx].text = inp.value;
+        syncRailItemSnippet(selectedIdx);
+        scheduleSave();
+      });
+    });
+    rootEl.querySelector('[data-match-shuffle]')?.addEventListener('change', (e) => {
+      q.matching.shuffleRight = e.target.checked;
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-edit-action="add-match-a"]')?.addEventListener('click', () => {
+      const newId = `a-${Date.now().toString(36)}`;
+      q.matching.columnA.push({ id: newId, text: '' });
+      q.matching.pairs.push({ leftId: newId, rightId: q.matching.columnB[0]?.id || '', explanation: '' });
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelectorAll('[data-edit-action="remove-match-a"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.idx);
+        const removed = q.matching.columnA.splice(idx, 1)[0];
+        if (removed) {
+          q.matching.pairs = q.matching.pairs.filter((p) => p.leftId !== removed.id);
+        }
+        scheduleSave();
+        render();
+      });
+    });
+    rootEl.querySelector('[data-edit-action="add-match-b"]')?.addEventListener('click', () => {
+      q.matching.columnB.push({ id: `b-${Date.now().toString(36)}`, text: '' });
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelectorAll('[data-edit-action="remove-match-b"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.idx);
+        const removed = q.matching.columnB.splice(idx, 1)[0];
+        if (removed) {
+          q.matching.pairs.forEach((p) => {
+            if (p.rightId === removed.id) p.rightId = '';
+          });
+        }
+        scheduleSave();
+        render();
+      });
+    });
+    rootEl.querySelectorAll('[data-match-pair-right]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const pIdx = Number(sel.dataset.matchPairRight);
+        q.matching.pairs[pIdx].rightId = sel.value;
+        syncRailItemSnippet(selectedIdx);
+        scheduleSave();
+      });
+    });
+    rootEl.querySelectorAll('[data-match-pair-expl]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const pIdx = Number(inp.dataset.matchPairExpl);
+        q.matching.pairs[pIdx].explanation = inp.value;
+        scheduleSave();
+      });
+    });
+
+    // Fill blank
+    rootEl.querySelector('[data-edit-action="insert-blank"]')?.addEventListener('click', () => {
+      const nextNum = q.blanks.length + 1;
+      q.blanks.push({
+        id: `blk-${Date.now().toString(36)}`,
+        label: String(nextNum),
+        acceptedAnswers: [''],
+        caseSensitive: false,
+        explanation: ''
+      });
+      q.questionText = `${q.questionText ? `${q.questionText} ` : ''}[${nextNum}]`;
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelector('[data-edit-action="add-blank"]')?.addEventListener('click', () => {
+      const nextNum = q.blanks.length + 1;
+      q.blanks.push({
+        id: `blk-${Date.now().toString(36)}`,
+        label: String(nextNum),
+        acceptedAnswers: [''],
+        caseSensitive: false,
+        explanation: ''
+      });
+      scheduleSave();
+      render();
+    });
+    rootEl.querySelectorAll('[data-edit-action="remove-blank"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.idx);
+        if (q.blanks.length <= 1) return;
+        q.blanks.splice(idx, 1);
+        q.blanks.forEach((b, i) => {
+          b.label = String(i + 1);
+        });
+        scheduleSave();
+        render();
+      });
+    });
+    rootEl.querySelectorAll('[data-blank-accepted]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.blankAccepted);
+        q.blanks[idx].acceptedAnswers = inp.value
+          .split(/[;|]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        syncRailItemSnippet(selectedIdx);
+        scheduleSave();
+      });
+    });
+    rootEl.querySelectorAll('[data-blank-case]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.dataset.blankCase);
+        q.blanks[idx].caseSensitive = inp.checked;
+        scheduleSave();
+      });
+    });
+    rootEl.querySelectorAll('[data-blank-expl]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.blankExpl);
+        q.blanks[idx].explanation = inp.value;
+        scheduleSave();
+      });
+    });
+
+    // Short Answer
+    rootEl.querySelector('[data-short-accepted]')?.addEventListener('input', (e) => {
+      q.shortAnswer.acceptedAnswers = e.target.value
+        .split(/[;\n|]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      syncRailItemSnippet(selectedIdx);
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-short-maxwords]')?.addEventListener('input', (e) => {
+      q.shortAnswer.maxWords = Math.max(0, Math.min(50, Math.round(Number(e.target.value) || 0)));
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-short-placeholder]')?.addEventListener('input', (e) => {
+      q.shortAnswer.placeholder = e.target.value;
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-short-case]')?.addEventListener('change', (e) => {
+      q.shortAnswer.caseSensitive = e.target.checked;
+      scheduleSave();
+    });
+
+    // Free Text
+    rootEl.querySelector('[data-free-maxwords]')?.addEventListener('input', (e) => {
+      const clamped = Math.max(1, Math.min(FREE_TEXT_MAX_WORDS, Math.round(Number(e.target.value) || FREE_TEXT_MAX_WORDS)));
+      q.writing.maxWords = clamped;
+      syncRailItemSnippet(selectedIdx);
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-free-minwords]')?.addEventListener('input', (e) => {
+      const maxW = q.writing.maxWords || FREE_TEXT_MAX_WORDS;
+      q.writing.minWords = Math.max(0, Math.min(maxW, Math.round(Number(e.target.value) || 0)));
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-free-sample]')?.addEventListener('input', (e) => {
+      q.writing.sampleAnswer = e.target.value;
+      scheduleSave();
+    });
+    rootEl.querySelector('[data-free-rubric]')?.addEventListener('input', (e) => {
+      q.writing.rubricNotes = e.target.value;
+      scheduleSave();
+    });
+  }
+
+  function bindPreviewEvents() {
+    const questions = quiz.questions || [];
+    const q = questions[previewIdx];
+
+    rootEl.querySelectorAll('[data-prev-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        showSummary = false;
+        previewIdx = Number(btn.dataset.prevJump) || 0;
+        render();
+      });
+    });
+
+    rootEl.querySelector('[data-prev-action="retry-all"]')?.addEventListener('click', () => {
+      responsesByQid.clear();
+      checkedByQid.clear();
+      previewShuffleSeed = Date.now();
+      showSummary = false;
+      previewIdx = 0;
+      render();
+    });
+
+    if (!q || showSummary) return;
+
+    rootEl.querySelectorAll('[data-prev-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (checkedByQid.has(q.id)) return;
+        const optId = btn.dataset.prevChoice;
+        if (q.type === 'mcq_multi') {
+          const prev = Array.isArray(responsesByQid.get(q.id)) ? [...responsesByQid.get(q.id)] : [];
+          const i = prev.indexOf(optId);
+          if (i >= 0) prev.splice(i, 1);
+          else prev.push(optId);
+          responsesByQid.set(q.id, prev);
+        } else {
+          responsesByQid.set(q.id, optId);
+        }
+        render();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-prev-match]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        if (checkedByQid.has(q.id)) return;
+        const prev = responsesByQid.get(q.id);
+        const map = prev && typeof prev === 'object' ? { ...prev } : {};
+        map[sel.dataset.prevMatch] = sel.value;
+        responsesByQid.set(q.id, map);
+      });
+    });
+
+    rootEl.querySelectorAll('[data-prev-blank]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        if (checkedByQid.has(q.id)) return;
+        const prev = responsesByQid.get(q.id);
+        const map = prev && typeof prev === 'object' ? { ...prev } : {};
+        map[inp.dataset.prevBlank] = inp.value;
+        responsesByQid.set(q.id, map);
+      });
+    });
+
+    rootEl.querySelector('#quiz-prev-short-input')?.addEventListener('input', (e) => {
+      if (checkedByQid.has(q.id)) return;
+      responsesByQid.set(q.id, e.target.value);
+      const maxW = Number(q.shortAnswer?.maxWords) || 0;
+      const badge = rootEl.querySelector('#quiz-prev-word-badge');
+      if (maxW > 0 && badge) {
+        const w = countWords(e.target.value);
+        badge.className = `quiz-word-badge ${w > maxW ? 'is-over' : ''}`;
+        badge.textContent = t('quizWordsCounter', { n: w, max: maxW });
+      }
+    });
+
+    rootEl.querySelector('#quiz-prev-freetext-input')?.addEventListener('input', (e) => {
+      if (checkedByQid.has(q.id)) return;
+      const val = e.target.value;
+      responsesByQid.set(q.id, val);
+      const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(q.writing?.maxWords) || FREE_TEXT_MAX_WORDS));
+      const words = countWords(val);
+      const over = words > maxW;
+      const near = !over && words >= Math.floor(maxW * 0.85);
+      const badge = rootEl.querySelector('#quiz-prev-word-badge');
+      if (badge) {
+        badge.className = `quiz-word-badge ${over ? 'is-over' : near ? 'is-near' : ''}`;
+        badge.textContent = t('quizWordsCounter', { n: words, max: maxW });
+      }
+      const overMsg = rootEl.querySelector('#quiz-prev-over-msg');
+      if (overMsg) {
+        overMsg.textContent = over ? t('quizOverLimitWarn', { max: maxW }) : '';
+        overMsg.className = over ? 'quiz-hint-line' : '';
+        overMsg.style.color = over ? '#DC2626' : '';
+      }
+      const checkBtn = rootEl.querySelector('#quiz-prev-check-btn');
+      if (checkBtn) checkBtn.disabled = over;
+    });
+
+    rootEl.querySelector('[data-prev-action="check"]')?.addEventListener('click', () => {
+      const result = evaluateQuestionResponse(q, responsesByQid.get(q.id));
+      if (q.type === 'free_text' && result.details?.overWordLimit) {
+        window.alert(t('quizOverLimitWarn', { max: result.details.maxWords }));
+        return;
+      }
+      checkedByQid.set(q.id, result);
+      render();
+    });
+
+    rootEl.querySelector('[data-prev-action="reset-q"]')?.addEventListener('click', () => {
+      responsesByQid.delete(q.id);
+      checkedByQid.delete(q.id);
+      render();
+    });
+
+    rootEl.querySelector('[data-prev-action="prev-q"]')?.addEventListener('click', () => {
+      if (previewIdx > 0) {
+        previewIdx -= 1;
+        render();
+      }
+    });
+    rootEl.querySelector('[data-prev-action="next-q"]')?.addEventListener('click', () => {
+      if (previewIdx < questions.length - 1) {
+        previewIdx += 1;
+        render();
+      }
+    });
+    rootEl.querySelector('[data-prev-action="summary"]')?.addEventListener('click', () => {
+      showSummary = true;
+      render();
+    });
+  }
+
+  function renderGuideModal() {
+    if (!guideOpen) return '';
+    const isVi = getLang() === 'vi';
+    const promptText = isVi ? QUIZ_AI_PROMPT_VI : QUIZ_AI_PROMPT_EN;
+    return `
+      <div class="quiz-guide-backdrop" data-action="close-guide">
+        <div class="quiz-guide-modal" role="dialog" aria-modal="true" aria-labelledby="quiz-guide-title">
+          <div class="quiz-guide-head">
+            <h3 id="quiz-guide-title">${escapeHtml(isVi ? 'Hướng dẫn Quiz & Nhập nhanh bằng AI' : 'Quiz Guide & AI Import')}</h3>
+            <button type="button" class="quiz-guide-close" data-action="close-guide" aria-label="Close">×</button>
+          </div>
+          <div class="quiz-guide-body">
+            <section class="quiz-guide-section">
+              <div class="quiz-guide-section-head">
+                <h4>${escapeHtml(isVi ? '1. Cơ chế hoạt động' : '1. How Quizzes Work')}</h4>
+              </div>
+              <ul class="quiz-guide-list">
+                ${
+                  isVi
+                    ? `<li><strong>7 dạng câu hỏi:</strong> Trắc nghiệm 1 đáp án (<code>mcq_single</code>), Trắc nghiệm nhiều đáp án (<code>mcq_multi</code>), Đúng/Sai (<code>true_false</code>), Ghép cặp (<code>matching</code>), Điền chỗ trống <code>[1]</code>, <code>[2]</code> (<code>fill_blank</code>), Trả lời ngắn (<code>short_answer</code>) và Viết tự do tối đa 400 từ (<code>free_text</code>).</li>
+                       <li><strong>Editor vs Preview &amp; Practice:</strong> Bên Editor dùng để soạn câu hỏi, đặt điểm và giải thích. Chuyển sang Preview để làm thử, chấm điểm tự động và xem giải thích từng lựa chọn.</li>
+                       <li><strong>Lưu &amp; Import JSON:</strong> Tự động lưu sau khi chỉnh sửa; dùng nút <strong>Import JSON</strong> trên header để nạp nguyên bộ đề từ AI hoặc file sao lưu <strong>Export JSON</strong>.</li>`
+                    : `<li><strong>7 question types:</strong> Single MCQ (<code>mcq_single</code>), Multi MCQ (<code>mcq_multi</code>), True/False (<code>true_false</code>), Matching (<code>matching</code>), Fill in the Blank <code>[1]</code>, <code>[2]</code> (<code>fill_blank</code>), Short Answer (<code>short_answer</code>), and Free Text writing up to 400 words (<code>free_text</code>).</li>
+                       <li><strong>Editor vs Preview &amp; Practice:</strong> Build questions, points, and explanations in Editor; switch to Preview to test auto-grading and per-option feedback.</li>
+                       <li><strong>Auto-save &amp; Import JSON:</strong> Edits auto-save cleanly; use <strong>Import JSON</strong> in the header to load an AI-generated quiz or an exported JSON backup.</li>`
+                }
+              </ul>
+            </section>
+
+            <section class="quiz-guide-section">
+              <div class="quiz-guide-section-head">
+                <h4>${escapeHtml(isVi ? '2. Prompt mẫu cho AI' : '2. AI Prompt Template')}</h4>
+                <button type="button" class="ctrl-btn" data-guide-copy="prompt">${escapeHtml(isVi ? 'Copy Prompt' : 'Copy Prompt')}</button>
+              </div>
+              <pre class="quiz-guide-code">${escapeHtml(promptText)}</pre>
+            </section>
+
+            <section class="quiz-guide-section">
+              <div class="quiz-guide-section-head">
+                <h4>${escapeHtml(isVi ? '3. JSON mẫu chuẩn (Import JSON)' : '3. Sample JSON (Import JSON)')}</h4>
+                <button type="button" class="ctrl-btn" data-guide-copy="json">${escapeHtml(isVi ? 'Copy JSON' : 'Copy JSON')}</button>
+              </div>
+              <pre class="quiz-guide-code">${escapeHtml(QUIZ_SAMPLE_JSON)}</pre>
+            </section>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function render() {
+    if (destroyed) return;
+    if (!quiz) {
+      rootEl.innerHTML = `<div class="quiz-shell paper-grid"><div class="quiz-loading">Loading quiz...</div></div>`;
+      return;
+    }
+    const prevRailScroll = rootEl.querySelector('.quiz-q-list')?.scrollTop ?? 0;
+    document.title = `${quiz.title} - Quiz`;
+    rootEl.innerHTML = `
+      <div class="quiz-shell paper-grid">
+        ${syncTopbarHtml()}
+        ${mode === 'editor' ? renderEditorWorkspace() : renderPreviewWorkspace()}
+        ${renderGuideModal()}
+      </div>
+    `;
+    const nextRailList = rootEl.querySelector('.quiz-q-list');
+    if (nextRailList && prevRailScroll > 0) {
+      nextRailList.scrollTop = prevRailScroll;
+    }
+    bindTopbarAndWorkspaceEvents();
+  }
+
+  function handleKeydown(e) {
+    if (e.key === 'Escape' && guideOpen) {
+      guideOpen = false;
+      render();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      persistQuizNow();
+      return;
+    }
+    if (mode === 'preview' && !showSummary) {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft' && previewIdx > 0) {
+        previewIdx -= 1;
+        render();
+      } else if (e.key === 'ArrowRight' && quiz && previewIdx < quiz.questions.length - 1) {
+        previewIdx += 1;
+        render();
+      }
+    }
+  }
+
+  render();
+  window.addEventListener('keydown', handleKeydown);
+  const unsubLang = onLangChange(() => {
+    if (!destroyed) render();
+  });
+
+  loadQuiz(slug)
+    .then((loaded) => {
+      if (destroyed) return;
+      if (!loaded || !loaded.quiz) {
+        onBackToLauncher?.();
+        return;
+      }
+      quiz = loaded.quiz;
+      apolloCopilot?.setContext({
+        kind: 'quiz',
+        label: `Quiz · ${quiz.title}`,
+        getSnapshot: () => ({
+          mode: 'quiz',
+          slug,
+          title: quiz.title,
+          questionCount: quiz.questions.length,
+          activeQuestion: quiz.questions[selectedIdx] || null,
+          questions: quiz.questions.map((item, idx) => ({
+            index: idx + 1,
+            type: item.type,
+            questionText: String(item.questionText || '').slice(0, 120)
+          }))
+        }),
+        onApplyAction: async (action) => {
+          if (!quiz || !action || !Array.isArray(action.questions)) return false;
+          if (action.type === 'replace_quiz_questions') {
+            quiz.questions = action.questions.map((item) => JSON.parse(JSON.stringify(item)));
+            selectedIdx = 0;
+            previewIdx = 0;
+            showSummary = false;
+            responsesByQid.clear();
+            checkedByQid.clear();
+            await persistQuizNow();
+            render();
+            return true;
+          }
+          if (action.type === 'append_quiz_questions') {
+            const startIdx = quiz.questions.length;
+            quiz.questions.push(...action.questions.map((item) => JSON.parse(JSON.stringify(item))));
+            selectedIdx = startIdx;
+            await persistQuizNow();
+            render();
+            return true;
+          }
+          return false;
+        }
+      });
+      render();
+    })
+    .catch(() => {
+      if (!destroyed) onBackToLauncher?.();
+    });
+
+  return function unmountQuizPresenter() {
+    destroyed = true;
+    if (saveTimer) clearTimeout(saveTimer);
+    window.removeEventListener('keydown', handleKeydown);
+    unsubLang();
+  };
+}

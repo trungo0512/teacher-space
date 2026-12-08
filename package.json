@@ -1,0 +1,69 @@
+{
+  "name": "teacher-space",
+  "version": "1.4.0",
+  "description": "Teacher-Space - The all-in-one, lightweight, and local workspace that unifies every tool you need to teach and present.",
+  "private": true,
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Teacher-Space <https://github.com/trungo0512>",
+  "homepage": "https://github.com/trungo0512/teacher-space#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/trungo0512/teacher-space.git"
+  },
+  "bugs": {
+    "url": "https://github.com/trungo0512/teacher-space/issues"
+  },
+  "keywords": [
+    "slides",
+    "presentation",
+    "teaching-tools",
+    "whiteboard",
+    "excalidraw",
+    "pdf-viewer",
+    "vite",
+    "local-first",
+    "education"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 5288",
+    "start": "node server/prodServer.js"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "@tiptap/core": "^2.27.3",
+    "@tiptap/extension-color": "^2.27.3",
+    "@tiptap/extension-highlight": "^2.27.3",
+    "@tiptap/extension-image": "^2.27.3",
+    "@tiptap/extension-link": "^2.27.3",
+    "@tiptap/extension-placeholder": "^2.27.3",
+    "@tiptap/extension-table": "^2.27.3",
+    "@tiptap/extension-table-cell": "^2.27.3",
+    "@tiptap/extension-table-header": "^2.27.3",
+    "@tiptap/extension-table-row": "^2.27.3",
+    "@tiptap/extension-task-item": "^2.27.3",
+    "@tiptap/extension-task-list": "^2.27.3",
+    "@tiptap/extension-text-align": "^2.27.3",
+    "@tiptap/extension-text-style": "^2.27.3",
+    "@tiptap/extension-underline": "^2.27.3",
+    "@tiptap/pm": "^2.27.3",
+    "@tiptap/react": "^2.27.3",
+    "@tiptap/starter-kit": "^2.27.3",
+    "docx-preview": "^0.4.1",
+    "dompurify": "^3.5.0",
+    "html-to-image": "^1.11.13",
+    "jszip": "^3.10.2",
+    "katex": "^0.16.11",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

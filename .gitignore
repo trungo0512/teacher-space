@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Local user data, secrets & API key vaults
+data/
+local.paths.json
+.env
+.env.*
+*.enc
+*.key
+.apollo-vault*
+apollo-vault*
+apollo-master.key
+
+# Logs & OS/editor junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+backup/
