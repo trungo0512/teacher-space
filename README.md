@@ -95,6 +95,11 @@ Open:
 
 > **Optional Word / PowerPoint conversion:** PDF and `.docx` work out of the box. For pixel-accurate `.doc` rendering or `.pptx` conversion, install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) (free).
 
+### Updating to a New Version
+
+- **If you cloned with Git:** run `git pull` inside the `teacher-space` folder (no need to re-clone on normal updates). Your local `data/` folder (classes & students) and saved API vault stay untouched. *(Keep your custom decks in your own subfolders/slugs rather than editing starter template files so `git pull` stays conflict-free.)*
+- **If you downloaded the ZIP:** download and extract the new ZIP, then copy your `data/` folder and any custom decks/notes/boards you created inside `decks/` from the old folder into the new folder. Your saved AI API keys live outside the project folder and stay intact automatically.
+
 ---
 
 ## Keyboard Shortcuts
@@ -118,13 +123,16 @@ Open:
 ```text
 teacher-space/
 ├── assets/images/        # Light & Dark SVG brand logos
+├── dist/                 # Prebuilt zero-install app bundle & PDF.js runtime assets
 ├── decks/
 │   ├── my-folder-1/      # Starter walkthrough & interactive quiz decks
 │   ├── notes/            # Paginated A4 Word Notes (meta.json + note.json)
-│   ├── ebooks/           # Stored PDF / Word / PPTX documents
+│   ├── ebooks/           # Stored PDF / Word documents
 │   ├── whiteboards/      # Saved infinite whiteboards (meta.json + board.json)
 │   └── _template/        # Hidden starter deck schema template
-├── server/               # Encrypted AI vault, Classes JSON store & security guard
+├── server/
+│   ├── prodServer.js     # Zero-dependency Node.js server for prebuilt dist/
+│   └── ...               # Shared API plugins, encrypted AI vault, stores & security guard
 ├── src/
 │   ├── components/       # Launcher, Word Editor, Apollo Copilot, Classes, Presenters, Whiteboard
 │   ├── lib/              # Brand config, i18n, theme switcher, Apollo actions, deck/doc/class clients
@@ -134,7 +142,7 @@ teacher-space/
 ├── SETUP_AGENT.md        # Step-by-step onboarding script for AI Agents
 ├── Start-Windows.bat     # 1-click launcher for Windows
 ├── Start-Mac.command     # 1-click launcher for macOS
-└── vite.config.js        # Local APIs, AI proxy & hybrid document conversion middleware
+└── vite.config.js        # Vite build/dev wrapper over server/studioPlugins.js
 ```
 
 ---
