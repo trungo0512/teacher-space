@@ -10,6 +10,8 @@ import { markdownToSafeHtml, safeSetHTML, sanitizeNoDashes } from '../lib/apollo
 import { extractApolloActions } from '../lib/apolloActions.js';
 import { fetchClassesData, saveClassItem, saveStudentItem } from '../lib/classes.js';
 import { createApolloSettingsDialog } from './apolloSettingsDialog.js';
+import { diagramText, openDiagramLibrary } from './diagramLibrary.js';
+import { isDiagramRequest, isDiagramSlideReplacement } from '../lib/diagrams.js';
 
 const APOLLO_ICONS = {
   spark:
@@ -127,6 +129,7 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
             </button>
           </div>
           <div class="apollo-compose-btns">
+            <button type="button" class="ctrl-btn" data-apollo-diagram></button>
             <button type="button" class="apollo-stop-btn" id="apollo-stop-btn" hidden>
               ${APOLLO_ICONS.stop}
               <span>${t('apolloStop')}</span>
@@ -142,6 +145,11 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
   `;
 
   document.body.appendChild(drawer);
+  const diagramButton = drawer.querySelector('[data-apollo-diagram]');
+  const labelDiagramButton = () => { diagramButton.textContent = diagramText('Vẽ sơ đồ', 'Draw diagram'); };
+  labelDiagramButton();
+  const unsubDiagramLabel = onLangChange(labelDiagramButton);
+  diagramButton.addEventListener('click', () => launchDiagram(inputEl.value.trim()));
 
   const feedEl = drawer.querySelector('#apollo-feed');
   const ctxPillEl = drawer.querySelector('#apollo-ctx-pill');
@@ -209,7 +217,7 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
           deckData: {
             title: action.title,
             subtitle: action.subtitle || '',
-            defaultTheme: 'lucky-charm',
+            defaultTheme: 'du-kich',
             defaultGrid: true,
             slides: action.slides
           }
@@ -438,7 +446,7 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
 
   async function runActionCard(msg, idx, btnEl) {
     const action = msg.actions?.[idx];
-    if (!action || msg.appliedMap?.[idx]) return;
+    if (!action || msg.appliedMap?.[idx] || isDiagramSlideReplacement(msg.request || '', action)) return;
     btnEl.disabled = true;
     try {
       let handled = false;
@@ -484,7 +492,8 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
         bubble.textContent = sanitizeNoDashes(msg.content);
         row.appendChild(bubble);
       } else {
-        const { displayText, actions, hasPendingAction } = extractApolloActions(msg.content);
+        const { displayText, actions: proposedActions, hasPendingAction } = extractApolloActions(msg.content);
+        const actions = proposedActions.filter((action) => !isDiagramSlideReplacement(msg.request || '', action));
         msg.actions = actions;
 
         if (!msg.error && !displayText && streaming && msg === messages[messages.length - 1]) {
@@ -513,6 +522,15 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
             void safeSetHTML(bodyEl, safeHtml);
           }
           bubble.appendChild(bodyEl);
+
+          if (proposedActions.length !== actions.length) {
+            const drawButton = document.createElement('button');
+            drawButton.type = 'button';
+            drawButton.className = 'ctrl-btn';
+            drawButton.textContent = diagramText('Mở luồng vẽ sơ đồ', 'Open diagram workflow');
+            drawButton.addEventListener('click', () => launchDiagram(msg.request, true));
+            bubble.appendChild(drawButton);
+          }
 
           if (actions.length > 0) {
             actions.forEach((act, idx) => {
@@ -568,9 +586,19 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
     inputEl.readOnly = streaming;
   }
 
+  function launchDiagram(request = '', recommendOnOpen = false) {
+    const source = [request, context.getDiagramSource?.()].filter(Boolean).join('\n\n').slice(0, 8000);
+    openDiagramLibrary({ target: context.getDiagramTarget?.(), initialSource: source, recommendOnOpen });
+  }
+
   async function submitPrompt() {
     const rawText = sanitizeNoDashes(inputEl.value).trim();
     if (!rawText || streaming) return;
+    if (isDiagramRequest(rawText)) {
+      launchDiagram(rawText.replace(/^\/diagram\s*/i, ''), true);
+      inputEl.value = '';
+      return;
+    }
 
     if (!hasUsableApolloKey()) {
       settingsDlg.open();
@@ -579,7 +607,7 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
 
     inputEl.value = '';
     messages.push({ id: `u-${Date.now()}`, role: 'user', content: rawText });
-    const assistantMsg = { id: `a-${Date.now()}`, role: 'assistant', content: '', actions: [], appliedMap: {}, error: '' };
+    const assistantMsg = { id: `a-${Date.now()}`, role: 'assistant', request: rawText, content: '', actions: [], appliedMap: {}, error: '' };
     messages.push(assistantMsg);
     streaming = true;
     syncStreamingUi();
@@ -882,6 +910,7 @@ export function createApolloCopilot({ onOpenDeck, onOpenNote, onOpenQuiz } = {})
       if (isOpen) requestAnimationFrame(syncDockBounds);
     },
     destroy() {
+      unsubDiagramLabel();
       clearTimeout(closeTimer);
       clearTimeout(openSyncTimer);
       detachDockObserver();

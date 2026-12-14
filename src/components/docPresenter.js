@@ -21,7 +21,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   document.body.className = `paper-grid mode-presenter mode-pdf mode-doc is-${format}`;
   document.title = `${doc.title} - Teacher Space`;
 
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
   let totalPages = 1;
   let currentPage = parseHashPage();

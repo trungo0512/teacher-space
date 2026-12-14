@@ -262,7 +262,7 @@ export function createDefaultCanvasData(templateId) {
     case 'event-list':
       return {
         userName: 'Alex Nguyen',
-        userRole: 'Study Mentor',
+        userRole: 'IELTS Mentor',
         initials: 'AN',
         headerTitle: 'Upcoming Sessions',
         filterLabel: 'All',
@@ -354,7 +354,7 @@ export function createDefaultCanvasData(templateId) {
         initials: 'LN',
         rating: 5,
         quote: '"I have tried several IELTS classes before, but this system feels completely different in clarity. Every lesson is practical, the feedback is direct, and my Speaking confidence jumped within the first month."',
-        footerUrl: 'teacherspace.studio'
+        footerUrl: 'teacher-space.local'
       };
     case 'testimonial-echo':
       return {

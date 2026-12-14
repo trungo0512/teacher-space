@@ -1258,3 +1258,201 @@ html[data-palette="4"] .cal-tag-editor {
     grid-template-columns: 1fr;
   }
 }
+
+/* Google Calendar 1-Click One-Way Sync */
+.cal-gcal-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-elevated);
+  overflow: hidden;
+}
+
+.cal-gcal-btn,
+.cal-gcal-gear {
+  appearance: none;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.cal-gcal-btn {
+  padding: 0 10px;
+}
+
+.cal-gcal-gear {
+  padding: 0 8px 0 6px;
+  border-left: 1px solid var(--paper-border);
+}
+
+.cal-gcal-btn:hover,
+.cal-gcal-gear:hover {
+  background: rgba(var(--grid-rgb), 0.06);
+  color: var(--ink-primary);
+}
+
+.cal-gcal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10B981;
+  flex-shrink: 0;
+}
+
+.cal-gcal-btn.is-syncing svg {
+  animation: calGcalSpin 0.9s linear infinite;
+}
+
+@keyframes calGcalSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.cal-gcal-modal {
+  max-width: 520px;
+}
+
+.cal-gcal-setup-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.cal-gcal-setup-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.cal-gcal-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cal-gcal-feed-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background: rgba(var(--grid-rgb), 0.03);
+}
+
+.cal-gcal-feed-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cal-gcal-feed-info strong {
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+
+.cal-gcal-feed-info small {
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.cal-gcal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cal-gcal-guide {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background: rgba(var(--grid-rgb), 0.03);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.cal-gcal-guide strong {
+  color: var(--ink-primary);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.cal-gcal-guide ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cal-gcal-sync-stat {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.cal-gcal-ro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--paper-border);
+  background: rgba(var(--grid-rgb), 0.04);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.cal-gcal-ro-badge small {
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.cal-gcal-ro-title {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.cal-gcal-ro-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.cal-gcal-ro-meta strong {
+  color: var(--ink-primary);
+}
+
+.cal-gcal-ro-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--paper-border);
+  background: rgba(var(--grid-rgb), 0.03);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.cal-gcal-ro-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}

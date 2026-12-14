@@ -1,6 +1,6 @@
 {
   "name": "teacher-space",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Teacher-Space - The all-in-one, lightweight, and local workspace that unifies every tool you need to teach and present.",
   "private": true,
   "type": "module",
@@ -32,7 +32,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 5288",
-    "start": "node server/prodServer.js"
+    "start": "node server/prodServer.js",
+    "postinstall": "node scripts/postinstall-info.js"
   },
   "devDependencies": {
     "vite": "^6.2.0"
@@ -60,8 +61,11 @@
     "docx-preview": "^0.4.1",
     "dompurify": "^3.5.0",
     "html-to-image": "^1.11.13",
+    "imapflow": "^2.12.4",
     "jszip": "^3.10.2",
     "katex": "^0.16.11",
+    "mailparser": "^3.15.5",
+    "nodemailer": "^10.6.7",
     "pdfjs-dist": "^6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

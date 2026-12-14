@@ -5,12 +5,15 @@ import {
   FREE_TEXT_MAX_WORDS,
   QUIZ_TYPE_BY_ID,
   QUIZ_TYPE_META,
+  buildAutoBatchesForCustom,
   convertQuestionType,
   countWords,
   createEmptyQuestion,
   evaluateQuestionResponse,
+  groupBatchQuestionsByInstruction,
   loadQuiz,
   normalizeClientQuizData,
+  resolveQuizBatches,
   saveQuiz,
   validateQuestion
 } from '../lib/quizzes.js';
@@ -36,10 +39,10 @@ function deterministicShuffle(items, seedStr) {
   return arr;
 }
 
-const QUIZ_AI_PROMPT_VI = `Hay tao 1 bo Quiz dang JSON thuan (khong kem giai thich ben ngoai code block) dung cho tinh nang Import JSON cua Teacher Space.
+const QUIZ_AI_PROMPT_VI = `Hay tao 1 bo Quiz IELTS dang JSON thuan (khong kem giai thich ben ngoai code block) dung cho tinh nang Import JSON cua Teacher Space.
 
 Yeu cau schema bat buoc:
-- Root object gom: "version": 1, "title", "subtitle", "questions": [...].
+- Root object gom: "version": 1, "title", "subtitle", "batchConfig": { "mode": "auto", "customBatches": [] } (tuy chon), "questions": [...].
 - Ho tro 7 gia tri "type":
   1. "mcq_single": dung 1 dap an ("isCorrect": true cho 1 option A/B/C/D).
   2. "mcq_multi": chon 2+ dap an dung ("isCorrect": true cho nhieu options).
@@ -48,12 +51,14 @@ Yeu cau schema bat buoc:
   5. "fill_blank": "questionText" chua [1], [2]... kem "blanks": [{ "id": "b1", "label": "1", "acceptedAnswers": ["..."], "caseSensitive": false, "explanation": "..." }].
   6. "short_answer": "shortAnswer": { "acceptedAnswers": ["..."], "caseSensitive": false, "maxWords": 2, "placeholder": "..." }.
   7. "free_text": "writing": { "minWords": 20, "maxWords": 400, "sampleAnswer": "...", "rubricNotes": "..." }.
-- Moi cau hoi co: "id", "type", "instruction", "questionText", "points" (mac dinh 1), "generalExplanation".`;
+- Moi cau hoi co: "id", "type", "instruction", "questionText", "points" (mac dinh 1), "generalExplanation".
+- Quy tac gom nhom Auto Batch (quan trong): Cac cau thuoc cung mot bai tap/phan PHAI dung chuoi "instruction" giong het nhau tung ky tu de Batch View tu gom vao 1 khung chung duoi 1 tieu de duy nhat; goi y rieng cua tung cau dat trong "questionText".
+- Chi dung dau gach ngang chuan "-", khong dung em-dash hoac en-dash.`;
 
-const QUIZ_AI_PROMPT_EN = `Generate a pure JSON Quiz (no prose outside the JSON block) ready for Teacher Space's Import JSON feature.
+const QUIZ_AI_PROMPT_EN = `Generate a pure JSON IELTS Quiz (no prose outside the JSON block) ready for Teacher Space's Import JSON feature.
 
 Required schema:
-- Root object: { "version": 1, "title": "...", "subtitle": "...", "questions": [...] }.
+- Root object: { "version": 1, "title": "...", "subtitle": "...", "batchConfig": { "mode": "auto", "customBatches": [] }, "questions": [...] } ("batchConfig" is optional).
 - Supported "type" values (7 types):
   1. "mcq_single": 4 options (A-D), exactly one "isCorrect": true.
   2. "mcq_multi": options (A-D), two or more "isCorrect": true.
@@ -62,12 +67,14 @@ Required schema:
   5. "fill_blank": "questionText" uses [1], [2]... with "blanks": [{ "id": "b1", "label": "1", "acceptedAnswers": ["..."], "caseSensitive": false, "explanation": "..." }].
   6. "short_answer": "shortAnswer": { "acceptedAnswers": ["..."], "caseSensitive": false, "maxWords": 2, "placeholder": "..." }.
   7. "free_text": "writing": { "minWords": 20, "maxWords": 400, "sampleAnswer": "...", "rubricNotes": "..." }.
-- Every question includes: "id", "type", "instruction", "questionText", "points", "generalExplanation".`;
+- Every question includes: "id", "type", "instruction", "questionText", "points", "generalExplanation".
+- Auto Batch grouping rules (important): Questions belonging to the same exercise/part MUST share the exact same character-for-character "instruction" string so Batch View merges them under one shared header; place per-item hints inside "questionText".
+- Use standard ASCII "-" hyphens only; never use em-dash or en-dash.`;
 
 const QUIZ_SAMPLE_JSON = JSON.stringify(
   {
     version: 1,
-    title: 'Sample Mini Check',
+    title: 'Sample IELTS Mini Check',
     subtitle: 'All 7 supported question types',
     questions: [
       {
@@ -101,7 +108,7 @@ const QUIZ_SAMPLE_JSON = JSON.stringify(
         id: 'q-3',
         type: 'true_false',
         instruction: 'Decide whether the statement is TRUE or FALSE.',
-        questionText: 'Direct contradiction in Academic Reading should be marked FALSE.',
+        questionText: 'Direct contradiction in IELTS Reading should be marked FALSE.',
         points: 1,
         options: [
           { id: 'true', label: 'T', text: 'True', isCorrect: true, explanation: '' },
@@ -180,9 +187,14 @@ const QUIZ_SAMPLE_JSON = JSON.stringify(
 
 export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopilot = null }) {
   let destroyed = false;
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   applyGrid(true);
   let mode = 'editor'; // 'editor' | 'preview'
+  let railTab = 'questions'; // 'questions' | 'batches'
+  let previewLayout = 'batch'; // 'batch' | 'single'
+  let previewBatchIdx = 0;
+  let openAccordionQid = '';
+  let draggedBatchQ = null;
   let quiz = null;
   let selectedIdx = 0;
   let previewIdx = 0;
@@ -195,6 +207,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
 
   const responsesByQid = new Map();
   const checkedByQid = new Map();
+  const checkedBatchIds = new Set();
 
   function setSaveState(next, errMsg = '') {
     saveState = next;
@@ -582,12 +595,103 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     `;
   }
 
+  function renderBatchesRailContent(questions) {
+    const lang = getLang();
+    const isEn = lang === 'en';
+    const bCfg = quiz.batchConfig || { mode: 'auto', customBatches: [] };
+    const isCustom = bCfg.mode === 'custom';
+    const batches = resolveQuizBatches(quiz, lang, { includeEmptyCustom: isCustom });
+    const qGlobalIdx = new Map(questions.map((item, idx) => [item.id, idx]));
+
+    return `
+      <div class="quiz-batch-mode-row">
+        <button type="button" class="quiz-seg-btn ${!isCustom ? 'is-active' : ''}" data-batch-mode="auto">${isEn ? 'Auto Batch' : 'Tự gom nhóm'}</button>
+        <button type="button" class="quiz-seg-btn ${isCustom ? 'is-active' : ''}" data-batch-mode="custom">${isEn ? 'Custom Batch' : 'Chia thủ công'}</button>
+      </div>
+      <div class="quiz-hint-line" style="font-size:11.5px;margin-bottom:8px;">
+        ${escapeHtml(
+          isCustom
+            ? (isEn ? 'Drag questions between batches of the same type, or split large batches.' : 'Kéo câu hỏi sang Batch cùng dạng, hoặc bấm Tách để chia nhỏ Batch lớn.')
+            : (isEn ? 'Auto-groups all questions of the same type together.' : 'Tự động gom tất cả câu chung dạng vào cùng 1 màn hình.')
+        )}
+      </div>
+
+      <div class="quiz-batch-rail-list">
+        ${
+          batches.length === 0
+            ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
+            : batches
+                .map((b) => {
+                  const typeMeta = QUIZ_TYPE_BY_ID[b.type] || QUIZ_TYPE_BY_ID.mcq_single;
+                  const sameTypeCount = batches.filter((x) => x.type === b.type).length;
+                  return `
+                    <div class="quiz-batch-card" data-batch-drop="${escapeHtml(b.id)}" data-batch-drop-type="${escapeHtml(b.type)}">
+                      <div class="quiz-batch-card-head">
+                        <span class="quiz-type-badge">${escapeHtml(typeMeta.code)}</span>
+                        ${
+                          isCustom
+                            ? `<input type="text" class="quiz-batch-title-inp" data-batch-title="${escapeHtml(b.id)}" value="${escapeHtml(b.title)}" maxlength="80">`
+                            : `<strong class="quiz-batch-card-title">${escapeHtml(b.title)}</strong>`
+                        }
+                        <span class="quiz-batch-count-pill">${b.questions.length}</span>
+                      </div>
+
+                      ${
+                        isCustom
+                          ? `<div class="quiz-batch-card-tools">
+                              ${b.questions.length >= 2 ? `<button type="button" class="quiz-mini-btn" data-batch-split="${escapeHtml(b.id)}">${isEn ? 'Split 1/2' : 'Tách đôi'}</button>` : ''}
+                              <button type="button" class="quiz-mini-btn" data-batch-add-same="${escapeHtml(b.type)}">+ Batch</button>
+                              ${sameTypeCount > 1 ? `<button type="button" class="quiz-mini-btn is-danger" data-batch-del="${escapeHtml(b.id)}" title="${escapeHtml(t('delete'))}">×</button>` : ''}
+                            </div>`
+                          : ''
+                      }
+
+                      <div class="quiz-batch-chips">
+                        ${
+                          b.questions.length === 0
+                            ? `<span class="quiz-batch-empty-drop">${escapeHtml(isEn ? 'Drop matching questions here' : 'Kéo câu cùng dạng vào đây')}</span>`
+                            : b.questions
+                                .map((qItem) => {
+                                  const gIdx = qGlobalIdx.get(qItem.id) ?? 0;
+                                  const isSel = gIdx === selectedIdx;
+                                  const snip = (qItem.questionText || t('quizFieldPromptPh')).slice(0, 34);
+                                  return `
+                                    <div
+                                      class="quiz-batch-q-chip ${isSel ? 'is-selected' : ''}"
+                                      ${isCustom ? 'draggable="true"' : ''}
+                                      data-batch-q-drag="${escapeHtml(qItem.id)}"
+                                      data-batch-q-type="${escapeHtml(qItem.type)}"
+                                      data-batch-from="${escapeHtml(b.id)}"
+                                      data-q-idx="${gIdx}"
+                                      title="${escapeHtml(qItem.questionText || '')}"
+                                    >
+                                      <span class="quiz-q-num">#${String(gIdx + 1).padStart(2, '0')}</span>
+                                      <span class="quiz-batch-q-snip">${escapeHtml(snip)}</span>
+                                    </div>
+                                  `;
+                                })
+                                .join('')
+                        }
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')
+        }
+      </div>
+    `;
+  }
+
   function renderEditorWorkspace() {
     const questions = quiz.questions || [];
     const safeIdx = Math.max(0, Math.min(questions.length - 1, selectedIdx));
     selectedIdx = safeIdx;
     const q = questions[safeIdx] || null;
     const warns = q ? validateQuestion(q) : [];
+    const isEn = getLang() === 'en';
+    const resolvedBatches = resolveQuizBatches(quiz, getLang(), {
+      includeEmptyCustom: quiz.batchConfig?.mode === 'custom'
+    });
 
     return `
       <div class="quiz-editor-grid">
@@ -597,54 +701,64 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
             <input type="text" class="quiz-input" id="quiz-meta-sub" value="${escapeHtml(quiz.subtitle || '')}" placeholder="${escapeHtml(t('phQuizSub'))}" style="font-size:12.5px;padding:7px 10px;">
           </div>
 
-          <div class="quiz-rail-head">
-            <span>${escapeHtml(t('quizQuestionsList'))}</span>
-            <span>${questions.length}</span>
+          <div class="quiz-rail-tabs" role="tablist">
+            <button type="button" role="tab" class="quiz-rail-tab ${railTab === 'questions' ? 'is-active' : ''}" data-rail-tab="questions">
+              ${escapeHtml(t('quizQuestionsList'))} (${questions.length})
+            </button>
+            <button type="button" role="tab" class="quiz-rail-tab ${railTab === 'batches' ? 'is-active' : ''}" data-rail-tab="batches">
+              Batches (${resolvedBatches.length})
+            </button>
           </div>
 
-          <div class="quiz-q-list">
-            ${
-              questions.length === 0
-                ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
-                : questions
-                    .map((item, idx) => {
-                      const info = QUIZ_TYPE_BY_ID[item.type] || QUIZ_TYPE_BY_ID.mcq_single;
-                      const itemWarns = validateQuestion(item);
-                      return `
-                        <div class="quiz-q-item ${idx === safeIdx ? 'is-selected' : ''}" data-q-idx="${idx}">
-                          <div class="quiz-q-item-top">
-                            <span class="quiz-q-num">#${String(idx + 1).padStart(2, '0')}</span>
-                            <span class="quiz-q-item-top-right" style="display:inline-flex;align-items:center;gap:5px;">
-                              ${itemWarns.length > 0 ? '<span class="quiz-q-warn-dot" title="Incomplete"></span>' : ''}
-                              <span class="quiz-type-badge">${escapeHtml(info.code)}</span>
-                            </span>
-                          </div>
-                          <div class="quiz-q-snippet">${escapeHtml(item.questionText || t('quizFieldPromptPh'))}</div>
-                          <div class="quiz-q-item-actions">
-                            <button type="button" class="quiz-mini-btn" data-q-move="-1" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveUp'))}">↑</button>
-                            <button type="button" class="quiz-mini-btn" data-q-move="1" data-idx="${idx}" ${idx === questions.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveDown'))}">↓</button>
-                            <button type="button" class="quiz-mini-btn" data-q-dup="${idx}" title="${escapeHtml(t('quizDuplicate'))}">⧉</button>
-                            <button type="button" class="quiz-mini-btn is-danger" data-q-del="${idx}" title="${escapeHtml(t('delete'))}">×</button>
-                          </div>
-                        </div>
-                      `;
-                    })
-                    .join('')
-            }
-          </div>
+          ${
+            railTab === 'batches'
+              ? renderBatchesRailContent(questions)
+              : `
+                <div class="quiz-q-list">
+                  ${
+                    questions.length === 0
+                      ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
+                      : questions
+                          .map((item, idx) => {
+                            const info = QUIZ_TYPE_BY_ID[item.type] || QUIZ_TYPE_BY_ID.mcq_single;
+                            const itemWarns = validateQuestion(item);
+                            return `
+                              <div class="quiz-q-item ${idx === safeIdx ? 'is-selected' : ''}" data-q-idx="${idx}">
+                                <div class="quiz-q-item-top">
+                                  <span class="quiz-q-num">#${String(idx + 1).padStart(2, '0')}</span>
+                                  <span class="quiz-q-item-top-right" style="display:inline-flex;align-items:center;gap:5px;">
+                                    ${itemWarns.length > 0 ? '<span class="quiz-q-warn-dot" title="Incomplete"></span>' : ''}
+                                    <span class="quiz-type-badge">${escapeHtml(info.code)}</span>
+                                  </span>
+                                </div>
+                                <div class="quiz-q-snippet">${escapeHtml(item.questionText || t('quizFieldPromptPh'))}</div>
+                                <div class="quiz-q-item-actions">
+                                  <button type="button" class="quiz-mini-btn" data-q-move="-1" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveUp'))}">↑</button>
+                                  <button type="button" class="quiz-mini-btn" data-q-move="1" data-idx="${idx}" ${idx === questions.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveDown'))}">↓</button>
+                                  <button type="button" class="quiz-mini-btn" data-q-dup="${idx}" title="${escapeHtml(t('quizDuplicate'))}">⧉</button>
+                                  <button type="button" class="quiz-mini-btn is-danger" data-q-del="${idx}" title="${escapeHtml(t('delete'))}">×</button>
+                                </div>
+                              </div>
+                            `;
+                          })
+                          .join('')
+                  }
+                </div>
 
-          <div class="quiz-add-picker">
-            <span class="quiz-rail-head">${escapeHtml(t('quizAddQuestion'))}</span>
-            <div class="quiz-add-grid">
-              ${QUIZ_TYPE_META.map(
-                (tp) => `
-                <button type="button" class="quiz-add-type-btn" data-add-qtype="${tp.id}">
-                  <span class="quiz-type-badge">${escapeHtml(tp.code)}</span>
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(getLang() === 'en' ? tp.labelEn : tp.labelVi)}</span>
-                </button>`
-              ).join('')}
-            </div>
-          </div>
+                <div class="quiz-add-picker">
+                  <span class="quiz-rail-head">${escapeHtml(t('quizAddQuestion'))}</span>
+                  <div class="quiz-add-grid">
+                    ${QUIZ_TYPE_META.map(
+                      (tp) => `
+                      <button type="button" class="quiz-add-type-btn" data-add-qtype="${tp.id}">
+                        <span class="quiz-type-badge">${escapeHtml(tp.code)}</span>
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(isEn ? tp.labelEn : tp.labelVi)}</span>
+                      </button>`
+                    ).join('')}
+                  </div>
+                </div>
+              `
+          }
         </aside>
 
         <main class="quiz-editor-main">
@@ -714,7 +828,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         const val = String((respMap && respMap[bObj.id]) || '');
         const bOk = evalRes?.details?.blankResults?.[bObj.id];
         const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
-        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
+        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-qid="${escapeHtml(q.id)}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
       }
       if (/^_{3,}$/.test(part)) {
         const bObj = blanks[autoIdx++];
@@ -723,7 +837,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         const val = String((respMap && respMap[bObj.id]) || '');
         const bOk = evalRes?.details?.blankResults?.[bObj.id];
         const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
-        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
+        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-qid="${escapeHtml(q.id)}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
       }
       return escapeHtml(part);
     });
@@ -735,8 +849,313 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     };
   }
 
+  function renderQuestionBodyHtml(q, { isChecked, evalRes, batchMode = false }) {
+    const response = responsesByQid.get(q.id);
+    const qidAttr = `data-prev-qid="${escapeHtml(q.id)}"`;
+
+    if (q.type === 'mcq_single' || q.type === 'mcq_multi' || q.type === 'true_false') {
+      const isMulti = q.type === 'mcq_multi';
+      const isShuffleMcq = q.type === 'mcq_single' || q.type === 'mcq_multi';
+      const displayOptions = isShuffleMcq
+        ? deterministicShuffle(q.options || [], `${previewShuffleSeed}:${slug}:${q.id}`)
+        : q.options || [];
+      const chosenSet = new Set(
+        isMulti ? (Array.isArray(response) ? response : []) : response ? [String(response)] : []
+      );
+      return `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-preview-options">
+          ${displayOptions
+            .map((opt, idx) => {
+              const displayLetter = isShuffleMcq ? String.fromCharCode(65 + (idx % 26)) : opt.label || '';
+              const isChosen = chosenSet.has(opt.id);
+              let cls = isChosen ? 'is-selected' : '';
+              if (isChecked) {
+                if (opt.isCorrect) cls = 'is-revealed-correct';
+                else if (isChosen && !opt.isCorrect) cls = 'is-revealed-wrong';
+              }
+              const showOptExpl = !batchMode && isChecked && String(opt.explanation || '').trim().length > 0;
+              return `
+                <button type="button" class="quiz-choice-btn ${cls}" ${qidAttr} data-prev-choice="${escapeHtml(opt.id)}" ${isChecked ? 'disabled' : ''}>
+                  <div class="quiz-choice-row">
+                    <span class="quiz-opt-letter">${escapeHtml(displayLetter)}</span>
+                    <span>${escapeHtml(opt.text || '')}</span>
+                  </div>
+                  ${showOptExpl ? `<div class="quiz-sub-expl-note">${escapeHtml(opt.explanation)}</div>` : ''}
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+
+    if (q.type === 'matching') {
+      const m = q.matching || { shuffleRight: true, columnA: [], columnB: [], pairs: [] };
+      const colBOrdered = m.shuffleRight !== false ? deterministicShuffle(m.columnB, `${slug}:${q.id}`) : m.columnB;
+      const respMap = response && typeof response === 'object' ? response : {};
+      return `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-match-preview-grid">
+          <div class="quiz-match-preview-left">
+            ${m.columnA
+              .map((aItem, idx) => {
+                const pair = m.pairs.find((p) => p.leftId === aItem.id);
+                const selectedRight = respMap[aItem.id] || '';
+                const pairOk = evalRes?.details?.pairResults?.[aItem.id];
+                const slotCls = isChecked ? (pairOk ? 'is-correct' : 'is-incorrect') : '';
+                const correctBIdx = colBOrdered.findIndex((b) => b.id === pair?.rightId);
+                const correctB = correctBIdx >= 0 ? colBOrdered[correctBIdx] : null;
+                const showPairExpl = !batchMode && isChecked && String(pair?.explanation || '').trim().length > 0;
+                return `
+                  <div class="quiz-match-slot ${slotCls}">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                      <strong style="font-size:14px;">${idx + 1}. ${escapeHtml(aItem.text)}</strong>
+                      <select class="quiz-select" style="max-width:290px;" ${qidAttr} data-prev-match="${escapeHtml(aItem.id)}" ${isChecked ? 'disabled' : ''}>
+                        <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
+                        ${colBOrdered
+                          .map(
+                            (bItem, bIdx) =>
+                              `<option value="${escapeHtml(bItem.id)}" ${selectedRight === bItem.id ? 'selected' : ''}>${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text)}</option>`
+                          )
+                          .join('')}
+                      </select>
+                    </div>
+                    ${
+                      !batchMode && isChecked && !pairOk && correctB
+                        ? `<div class="quiz-hint-line" style="color:#15803D;">Correct: ${String.fromCharCode(65 + correctBIdx)}. ${escapeHtml(correctB.text)}</div>`
+                        : ''
+                    }
+                    ${showPairExpl ? `<div class="quiz-sub-expl-note" style="margin-left:0;">${escapeHtml(pair.explanation)}</div>` : ''}
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div class="quiz-match-preview-right">
+            <span class="quiz-field-label">${escapeHtml(t('quizMatchColB'))}</span>
+            ${colBOrdered
+              .map(
+                (bItem, bIdx) => `
+                <div class="quiz-match-bank-card">
+                  <span class="quiz-opt-letter">${String.fromCharCode(65 + bIdx)}</span>
+                  <span>${escapeHtml(bItem.text)}</span>
+                </div>
+              `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (q.type === 'fill_blank') {
+      const respMap = response && typeof response === 'object' ? response : {};
+      const { inlineHtml, extraBlanks } = renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes);
+      const blanksWithDetails = (q.blanks || []).filter(() => !batchMode && isChecked);
+      return `
+        <div class="quiz-prompt-display">${inlineHtml}</div>
+        ${
+          extraBlanks.length > 0
+            ? `<div class="quiz-preview-options">
+                ${extraBlanks
+                  .map(
+                    (bObj) => `
+                    <label class="quiz-opt-main-row">
+                      <span class="quiz-opt-letter">[${escapeHtml(bObj.label)}]</span>
+                      <input type="text" class="quiz-input" ${qidAttr} data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(respMap[bObj.id] || '')}" ${isChecked ? 'disabled' : ''}>
+                    </label>
+                  `
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+        ${
+          blanksWithDetails.length > 0
+            ? `<div class="quiz-subpanel">
+                ${blanksWithDetails
+                  .map((bObj) => {
+                    const ok = evalRes?.details?.blankResults?.[bObj.id];
+                    const hasExpl = String(bObj.explanation || '').trim().length > 0;
+                    return `
+                      <div class="quiz-opt-card ${ok ? 'is-correct-marked' : ''}">
+                        <div style="font-size:13px;">
+                          <strong>[${escapeHtml(bObj.label)}]</strong>
+                          ${ok ? '<span style="color:#15803D;">OK</span>' : `<span style="color:#DC2626;">Answer: ${escapeHtml((bObj.acceptedAnswers || []).join(' / '))}</span>`}
+                        </div>
+                        ${hasExpl ? `<div class="quiz-hint-line">${escapeHtml(bObj.explanation)}</div>` : ''}
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+      `;
+    }
+
+    if (q.type === 'short_answer') {
+      const sa = q.shortAnswer || {};
+      const val = typeof response === 'string' ? response : '';
+      const words = countWords(val);
+      const maxW = Number(sa.maxWords) || 0;
+      const overLimit = maxW > 0 && words > maxW;
+      return `
+        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+        <div class="quiz-field">
+          <input
+            type="text"
+            class="quiz-input"
+            id="${batchMode ? '' : 'quiz-prev-short-input'}"
+            ${qidAttr}
+            data-prev-short="1"
+            value="${escapeHtml(val)}"
+            placeholder="${escapeHtml(sa.placeholder || 'Type your answer...')}"
+            ${isChecked ? 'disabled' : ''}
+          >
+          ${
+            maxW > 0
+              ? `<div class="quiz-word-counter-row">
+                  <span class="quiz-word-badge ${overLimit ? 'is-over' : ''}" data-prev-word-badge="${escapeHtml(q.id)}">${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}</span>
+                </div>`
+              : ''
+          }
+          ${
+            !batchMode && isChecked && evalRes?.status !== 'correct'
+              ? `<div class="quiz-hint-line" style="color:#15803D;">Accepted: ${escapeHtml((sa.acceptedAnswers || []).join(' / '))}</div>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    const w = q.writing || {};
+    const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(w.maxWords) || FREE_TEXT_MAX_WORDS));
+    const val = typeof response === 'string' ? response : '';
+    const words = countWords(val);
+    const overLimit = words > maxW;
+    const nearLimit = !overLimit && words >= Math.floor(maxW * 0.85);
+    return `
+      <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
+      <div class="quiz-field">
+        <textarea
+          class="quiz-textarea"
+          id="${batchMode ? '' : 'quiz-prev-freetext-input'}"
+          ${qidAttr}
+          data-prev-freetext="1"
+          rows="${batchMode ? '5' : '7'}"
+          placeholder="Write your response here (maximum ${maxW} words)..."
+          ${isChecked ? 'disabled' : ''}
+        >${escapeHtml(val)}</textarea>
+        <div class="quiz-word-counter-row">
+          <span class="quiz-word-badge ${overLimit ? 'is-over' : nearLimit ? 'is-near' : ''}" data-prev-word-badge="${escapeHtml(q.id)}">
+            ${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}
+          </span>
+          ${overLimit ? `<span class="quiz-hint-line" style="color:#DC2626;" data-prev-over-msg="${escapeHtml(q.id)}">${escapeHtml(t('quizOverLimitWarn', { max: maxW }))}</span>` : `<span data-prev-over-msg="${escapeHtml(q.id)}"></span>`}
+        </div>
+      </div>
+      ${
+        !batchMode && isChecked && (w.sampleAnswer || w.rubricNotes)
+          ? `<div class="quiz-subpanel">
+              ${w.sampleAnswer ? `<div><strong>${escapeHtml(t('quizFreeSample'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13.5px;line-height:1.5;">${escapeHtml(w.sampleAnswer)}</div></div>` : ''}
+              ${w.rubricNotes ? `<div><strong>${escapeHtml(t('quizFreeRubric'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13px;color:var(--ink-secondary);">${escapeHtml(w.rubricNotes)}</div></div>` : ''}
+            </div>`
+          : ''
+      }
+    `;
+  }
+
+  function renderBatchAccordionHtml(q, evalRes) {
+    const isEn = getLang() === 'en';
+    const isOpen = openAccordionQid === q.id;
+    const details = [];
+
+    if (q.type === 'mcq_single' || q.type === 'mcq_multi' || q.type === 'true_false') {
+      const displayOptions =
+        q.type === 'mcq_single' || q.type === 'mcq_multi'
+          ? deterministicShuffle(q.options || [], `${previewShuffleSeed}:${slug}:${q.id}`)
+          : q.options || [];
+      displayOptions.forEach((opt, idx) => {
+        const letter = q.type === 'true_false' ? opt.label : String.fromCharCode(65 + (idx % 26));
+        if (opt.isCorrect || String(opt.explanation || '').trim()) {
+          details.push(
+            `<div class="quiz-acc-row ${opt.isCorrect ? 'is-correct' : ''}">
+              <strong>${escapeHtml(letter)}. ${escapeHtml(opt.text || '')}</strong>
+              ${opt.isCorrect ? `<span class="quiz-acc-tag">${isEn ? 'Correct' : 'Đúng'}</span>` : ''}
+              ${opt.explanation ? `<div class="quiz-acc-expl">${escapeHtml(opt.explanation)}</div>` : ''}
+            </div>`
+          );
+        }
+      });
+    } else if (q.type === 'matching') {
+      const m = q.matching || { columnA: [], columnB: [], pairs: [] };
+      const colBOrdered = m.shuffleRight !== false ? deterministicShuffle(m.columnB, `${slug}:${q.id}`) : m.columnB;
+      m.columnA.forEach((aItem, idx) => {
+        const pair = m.pairs.find((p) => p.leftId === aItem.id);
+        const bIdx = colBOrdered.findIndex((b) => b.id === pair?.rightId);
+        const bItem = bIdx >= 0 ? colBOrdered[bIdx] : null;
+        details.push(
+          `<div class="quiz-acc-row is-correct">
+            <strong>${idx + 1}. ${escapeHtml(aItem.text)} -> ${bItem ? `${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text)}` : ''}</strong>
+            ${pair?.explanation ? `<div class="quiz-acc-expl">${escapeHtml(pair.explanation)}</div>` : ''}
+          </div>`
+        );
+      });
+    } else if (q.type === 'fill_blank') {
+      (q.blanks || []).forEach((bObj) => {
+        const ok = evalRes?.details?.blankResults?.[bObj.id];
+        details.push(
+          `<div class="quiz-acc-row ${ok ? 'is-correct' : 'is-wrong'}">
+            <strong>[${escapeHtml(bObj.label)}]</strong> ${isEn ? 'Answer:' : 'Đáp án:'} ${escapeHtml((bObj.acceptedAnswers || []).join(' / '))}
+            ${bObj.explanation ? `<div class="quiz-acc-expl">${escapeHtml(bObj.explanation)}</div>` : ''}
+          </div>`
+        );
+      });
+    } else if (q.type === 'short_answer') {
+      details.push(
+        `<div class="quiz-acc-row is-correct">
+          <strong>${isEn ? 'Accepted:' : 'Đáp án đúng:'}</strong> ${escapeHtml((q.shortAnswer?.acceptedAnswers || []).join(' / '))}
+        </div>`
+      );
+    } else if (q.type === 'free_text') {
+      if (q.writing?.sampleAnswer) {
+        details.push(
+          `<div class="quiz-acc-row is-correct"><strong>${escapeHtml(t('quizFreeSample'))}:</strong><div class="quiz-acc-expl" style="white-space:pre-wrap;">${escapeHtml(q.writing.sampleAnswer)}</div></div>`
+        );
+      }
+      if (q.writing?.rubricNotes) {
+        details.push(
+          `<div class="quiz-acc-row"><strong>${escapeHtml(t('quizFreeRubric'))}:</strong><div class="quiz-acc-expl" style="white-space:pre-wrap;">${escapeHtml(q.writing.rubricNotes)}</div></div>`
+        );
+      }
+    }
+
+    if (String(q.generalExplanation || '').trim()) {
+      details.push(
+        `<div class="quiz-acc-general"><strong>${escapeHtml(t('quizFieldGeneralExpl'))}:</strong> ${escapeHtml(q.generalExplanation)}</div>`
+      );
+    }
+
+    return `
+      <div class="quiz-acc-wrap ${isOpen ? 'is-open' : ''}">
+        <button type="button" class="quiz-acc-trigger" data-batch-acc="${escapeHtml(q.id)}" aria-expanded="${isOpen}">
+          <span>${isEn ? (isOpen ? 'Hide Answer & Explanation' : 'View Answer & Explanation') : (isOpen ? 'Ẩn Đáp án & Giải thích' : 'Xem Đáp án & Giải thích')}</span>
+          <span class="quiz-acc-chev">${isOpen ? '▲' : '▼'}</span>
+        </button>
+        ${
+          isOpen
+            ? `<div class="quiz-acc-body">${details.length > 0 ? details.join('') : `<div class="quiz-hint-line">${isEn ? 'No extra explanation.' : 'Chưa có giải thích thêm.'}</div>`}</div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
   function renderPreviewWorkspace() {
     const questions = quiz.questions || [];
+    const isEn = getLang() === 'en';
     if (questions.length === 0) {
       return `
         <div class="quiz-preview-wrap">
@@ -779,6 +1198,162 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       `;
     }
 
+    const layoutSwitchHtml = `
+      <div class="quiz-preview-layout-bar">
+        <div class="quiz-mode-switch" role="group" aria-label="Preview Layout">
+          <button type="button" class="quiz-mode-btn ${previewLayout === 'batch' ? 'is-active' : ''}" data-prev-layout="batch">${isEn ? 'Batch View' : 'Làm theo Batch'}</button>
+          <button type="button" class="quiz-mode-btn ${previewLayout === 'single' ? 'is-active' : ''}" data-prev-layout="single">${isEn ? 'Single View' : 'Từng câu'}</button>
+        </div>
+      </div>
+    `;
+
+    if (previewLayout === 'batch') {
+      const batches = resolveQuizBatches(quiz, getLang(), { includeEmptyCustom: false });
+      const safeBIdx = Math.max(0, Math.min(batches.length - 1, previewBatchIdx));
+      previewBatchIdx = safeBIdx;
+      const activeBatch = batches[safeBIdx];
+      if (!activeBatch) {
+        return `<div class="quiz-preview-wrap">${layoutSwitchHtml}</div>`;
+      }
+
+      const bQuestions = activeBatch.questions || [];
+      const bChecked = checkedBatchIds.has(activeBatch.id) || bQuestions.every((item) => checkedByQid.has(item.id));
+      let bEarned = 0;
+      let bPossible = 0;
+      let bCorrect = 0;
+      for (const item of bQuestions) {
+        const mPts = Number(item.points) > 0 ? Number(item.points) : 1;
+        if (item.type !== 'free_text') bPossible += mPts;
+        const ev = checkedByQid.get(item.id);
+        if (ev) {
+          bEarned += Number(ev.score) || 0;
+          if (ev.status === 'correct') bCorrect += 1;
+        }
+      }
+      const typeMeta = QUIZ_TYPE_BY_ID[activeBatch.type] || QUIZ_TYPE_BY_ID.mcq_single;
+
+      const renderBatchQCard = (qItem, qIdx, { hideInstruction = false } = {}) => {
+        const evalRes = checkedByQid.get(qItem.id) || null;
+        const isQChecked = Boolean(evalRes);
+        const maxPts = Number(qItem.points) > 0 ? Number(qItem.points) : 1;
+        const statusLabel = isQChecked
+          ? (evalRes.status === 'correct'
+              ? t('quizStatusCorrect')
+              : evalRes.status === 'review'
+                ? t('quizStatusReview')
+                : t('quizStatusIncorrect'))
+          : '';
+        return `
+          <article class="quiz-batch-q-card ${hideInstruction ? 'is-grouped-item' : ''} ${isQChecked ? `is-${evalRes.status}` : ''}">
+            <div class="quiz-batch-q-top">
+              <span class="quiz-batch-q-num">${isEn ? `Question ${qIdx + 1}` : `Câu ${qIdx + 1}`}</span>
+              <div style="display:inline-flex;align-items:center;gap:8px;">
+                <span class="quiz-count-chip" style="border-left:0;">${maxPts} pt</span>
+                ${isQChecked ? `<span class="quiz-verdict-pill is-${evalRes.status}">${escapeHtml(statusLabel)}</span>` : ''}
+              </div>
+            </div>
+            ${!hideInstruction && qItem.instruction ? `<div class="quiz-instruction-banner is-compact">${escapeHtml(qItem.instruction)}</div>` : ''}
+            ${renderQuestionBodyHtml(qItem, { isChecked: isQChecked, evalRes, batchMode: true })}
+            ${isQChecked ? renderBatchAccordionHtml(qItem, evalRes) : ''}
+          </article>
+        `;
+      };
+
+      const instGroups = groupBatchQuestionsByInstruction(bQuestions);
+
+      return `
+        <div class="quiz-preview-wrap is-batch">
+          <div class="quiz-progress-bar">
+            <div class="quiz-batch-nav-pills">
+              ${batches
+                .map((bItem, bIdx) => {
+                  const done = checkedBatchIds.has(bItem.id) || bItem.questions.every((x) => checkedByQid.has(x.id));
+                  return `
+                    <button type="button" class="quiz-batch-nav-pill ${bIdx === safeBIdx ? 'is-current' : ''} ${done ? 'is-checked' : ''}" data-prev-batch="${bIdx}">
+                      <span>Batch ${bIdx + 1}: ${escapeHtml(bItem.title)}</span>
+                      <small>${bItem.questions.length}</small>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+            ${layoutSwitchHtml}
+          </div>
+
+          <section class="quiz-batch-paper">
+            <div class="quiz-batch-paper-head">
+              <div>
+                <div class="quiz-stage-meta" style="margin-bottom:6px;">
+                  <span class="quiz-type-badge">${escapeHtml(typeMeta.code)} · ${escapeHtml(isEn ? typeMeta.labelEn : typeMeta.labelVi)}</span>
+                  <span class="quiz-count-chip" style="border-left:0;">${bQuestions.length} ${isEn ? 'questions' : 'câu'} · ${bPossible} pt</span>
+                </div>
+                <h2 class="quiz-batch-paper-title">${escapeHtml(activeBatch.title)}</h2>
+              </div>
+              <div class="quiz-batch-head-acts">
+                ${
+                  !bChecked
+                    ? `<button type="button" class="ctrl-btn is-active" data-batch-action="check-batch">${isEn ? 'Check Batch' : 'Chấm Batch'}</button>`
+                    : `<button type="button" class="ctrl-btn" data-batch-action="reset-batch">${isEn ? 'Reset Batch' : 'Làm lại Batch'}</button>`
+                }
+              </div>
+            </div>
+
+            ${
+              bChecked
+                ? `<div class="quiz-batch-score-banner">
+                    <strong>${isEn ? `Batch Result: ${bCorrect}/${bQuestions.length} correct` : `Kết quả Batch: đúng ${bCorrect}/${bQuestions.length} câu`}</strong>
+                    ${bPossible > 0 ? `<span class="quiz-batch-score-pill">${bEarned} / ${bPossible} pt</span>` : ''}
+                  </div>`
+                : ''
+            }
+
+            <div class="quiz-batch-q-list">
+              ${instGroups
+                .map((grp) => {
+                  if (grp.items.length > 1 && grp.instruction) {
+                    const firstNum = grp.items[0].index + 1;
+                    const lastNum = grp.items[grp.items.length - 1].index + 1;
+                    const rangeLabel = isEn ? `Q${firstNum}-${lastNum}` : `Câu ${firstNum}-${lastNum}`;
+                    return `
+                      <section class="quiz-batch-inst-group">
+                        <div class="quiz-batch-inst-head">
+                          <div class="quiz-batch-inst-text">${escapeHtml(grp.instruction)}</div>
+                          <span class="quiz-batch-inst-range">${escapeHtml(rangeLabel)}</span>
+                        </div>
+                        <div class="quiz-batch-inst-items">
+                          ${grp.items.map((item) => renderBatchQCard(item.q, item.index, { hideInstruction: true })).join('')}
+                        </div>
+                      </section>
+                    `;
+                  }
+                  const single = grp.items[0];
+                  return renderBatchQCard(single.q, single.index, { hideInstruction: false });
+                })
+                .join('')}
+            </div>
+
+            <div class="quiz-stage-footer">
+              <div style="display:flex;gap:8px;">
+                ${
+                  !bChecked
+                    ? `<button type="button" class="ctrl-btn is-active" data-batch-action="check-batch">${isEn ? 'Check Batch' : 'Chấm Batch'}</button>`
+                    : `<button type="button" class="ctrl-btn" data-batch-action="reset-batch">${isEn ? 'Reset Batch' : 'Làm lại Batch'}</button>`
+                }
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="ctrl-btn" data-batch-action="prev-batch" ${safeBIdx === 0 ? 'disabled' : ''}>${isEn ? 'Prev Batch' : 'Batch trước'}</button>
+                ${
+                  safeBIdx < batches.length - 1
+                    ? `<button type="button" class="ctrl-btn is-active" data-batch-action="next-batch">${isEn ? 'Next Batch' : 'Batch tiếp theo'}</button>`
+                    : `<button type="button" class="ctrl-btn is-active" data-prev-action="summary">${escapeHtml(t('quizFinishSummary'))}</button>`
+                }
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
     const safeIdx = Math.max(0, Math.min(questions.length - 1, previewIdx));
     previewIdx = safeIdx;
     const q = questions[safeIdx];
@@ -786,211 +1361,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     const evalRes = checkedByQid.get(q.id) || null;
     const isChecked = Boolean(evalRes);
     const maxPts = Number(q.points) > 0 ? Number(q.points) : 1;
-
-    let bodyHtml = '';
-
-    if (q.type === 'mcq_single' || q.type === 'mcq_multi' || q.type === 'true_false') {
-      const isMulti = q.type === 'mcq_multi';
-      const isShuffleMcq = q.type === 'mcq_single' || q.type === 'mcq_multi';
-      const displayOptions = isShuffleMcq
-        ? deterministicShuffle(q.options || [], `${previewShuffleSeed}:${slug}:${q.id}`)
-        : q.options || [];
-      const chosenSet = new Set(
-        isMulti ? (Array.isArray(response) ? response : []) : response ? [String(response)] : []
-      );
-      bodyHtml = `
-        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
-        <div class="quiz-preview-options">
-          ${displayOptions
-            .map((opt, idx) => {
-              const displayLetter = isShuffleMcq ? String.fromCharCode(65 + (idx % 26)) : opt.label || '';
-              const isChosen = chosenSet.has(opt.id);
-              let cls = isChosen ? 'is-selected' : '';
-              if (isChecked) {
-                if (opt.isCorrect) cls = 'is-revealed-correct';
-                else if (isChosen && !opt.isCorrect) cls = 'is-revealed-wrong';
-              }
-              const showOptExpl = isChecked && String(opt.explanation || '').trim().length > 0;
-              return `
-                <button type="button" class="quiz-choice-btn ${cls}" data-prev-choice="${escapeHtml(opt.id)}" ${isChecked ? 'disabled' : ''}>
-                  <div class="quiz-choice-row">
-                    <span class="quiz-opt-letter">${escapeHtml(displayLetter)}</span>
-                    <span>${escapeHtml(opt.text || '')}</span>
-                  </div>
-                  ${showOptExpl ? `<div class="quiz-sub-expl-note">${escapeHtml(opt.explanation)}</div>` : ''}
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-      `;
-    } else if (q.type === 'matching') {
-      const m = q.matching || { shuffleRight: true, columnA: [], columnB: [], pairs: [] };
-      const colBOrdered = m.shuffleRight !== false ? deterministicShuffle(m.columnB, `${slug}:${q.id}`) : m.columnB;
-      const respMap = response && typeof response === 'object' ? response : {};
-      bodyHtml = `
-        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
-        <div class="quiz-match-preview-grid">
-          <div class="quiz-match-preview-left">
-            ${m.columnA
-              .map((aItem, idx) => {
-                const pair = m.pairs.find((p) => p.leftId === aItem.id);
-                const selectedRight = respMap[aItem.id] || '';
-                const pairOk = evalRes?.details?.pairResults?.[aItem.id];
-                const slotCls = isChecked ? (pairOk ? 'is-correct' : 'is-incorrect') : '';
-                const correctBIdx = colBOrdered.findIndex((b) => b.id === pair?.rightId);
-                const correctB = correctBIdx >= 0 ? colBOrdered[correctBIdx] : null;
-                const showPairExpl = isChecked && String(pair?.explanation || '').trim().length > 0;
-                return `
-                  <div class="quiz-match-slot ${slotCls}">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                      <strong style="font-size:14px;">${idx + 1}. ${escapeHtml(aItem.text)}</strong>
-                      <select class="quiz-select" style="max-width:290px;" data-prev-match="${escapeHtml(aItem.id)}" ${isChecked ? 'disabled' : ''}>
-                        <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
-                        ${colBOrdered
-                          .map(
-                            (bItem, bIdx) =>
-                              `<option value="${escapeHtml(bItem.id)}" ${selectedRight === bItem.id ? 'selected' : ''}>${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text)}</option>`
-                          )
-                          .join('')}
-                      </select>
-                    </div>
-                    ${
-                      isChecked && !pairOk && correctB
-                        ? `<div class="quiz-hint-line" style="color:#15803D;">Correct: ${String.fromCharCode(65 + correctBIdx)}. ${escapeHtml(correctB.text)}</div>`
-                        : ''
-                    }
-                    ${showPairExpl ? `<div class="quiz-sub-expl-note" style="margin-left:0;">${escapeHtml(pair.explanation)}</div>` : ''}
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-
-          <div class="quiz-match-preview-right">
-            <span class="quiz-field-label">${escapeHtml(t('quizMatchColB'))}</span>
-            ${colBOrdered
-              .map(
-                (bItem, bIdx) => `
-                <div class="quiz-match-bank-card">
-                  <span class="quiz-opt-letter">${String.fromCharCode(65 + bIdx)}</span>
-                  <span>${escapeHtml(bItem.text)}</span>
-                </div>
-              `
-              )
-              .join('')}
-          </div>
-        </div>
-      `;
-    } else if (q.type === 'fill_blank') {
-      const respMap = response && typeof response === 'object' ? response : {};
-      const { inlineHtml, extraBlanks } = renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes);
-      const blanksWithDetails = (q.blanks || []).filter((b) => isChecked);
-      bodyHtml = `
-        <div class="quiz-prompt-display">${inlineHtml}</div>
-        ${
-          extraBlanks.length > 0
-            ? `<div class="quiz-preview-options">
-                ${extraBlanks
-                  .map(
-                    (bObj) => `
-                    <label class="quiz-opt-main-row">
-                      <span class="quiz-opt-letter">[${escapeHtml(bObj.label)}]</span>
-                      <input type="text" class="quiz-input" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(respMap[bObj.id] || '')}" ${isChecked ? 'disabled' : ''}>
-                    </label>
-                  `
-                  )
-                  .join('')}
-              </div>`
-            : ''
-        }
-        ${
-          isChecked
-            ? `<div class="quiz-subpanel">
-                ${blanksWithDetails
-                  .map((bObj) => {
-                    const ok = evalRes?.details?.blankResults?.[bObj.id];
-                    const hasExpl = String(bObj.explanation || '').trim().length > 0;
-                    return `
-                      <div class="quiz-opt-card ${ok ? 'is-correct-marked' : ''}">
-                        <div style="font-size:13px;">
-                          <strong>[${escapeHtml(bObj.label)}]</strong>
-                          ${ok ? '<span style="color:#15803D;">OK</span>' : `<span style="color:#DC2626;">Answer: ${escapeHtml((bObj.acceptedAnswers || []).join(' / '))}</span>`}
-                        </div>
-                        ${hasExpl ? `<div class="quiz-hint-line">${escapeHtml(bObj.explanation)}</div>` : ''}
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : ''
-        }
-      `;
-    } else if (q.type === 'short_answer') {
-      const sa = q.shortAnswer || {};
-      const val = typeof response === 'string' ? response : '';
-      const words = countWords(val);
-      const maxW = Number(sa.maxWords) || 0;
-      const overLimit = maxW > 0 && words > maxW;
-      bodyHtml = `
-        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
-        <div class="quiz-field">
-          <input
-            type="text"
-            class="quiz-input"
-            id="quiz-prev-short-input"
-            value="${escapeHtml(val)}"
-            placeholder="${escapeHtml(sa.placeholder || 'Type your answer...')}"
-            ${isChecked ? 'disabled' : ''}
-          >
-          ${
-            maxW > 0
-              ? `<div class="quiz-word-counter-row">
-                  <span class="quiz-word-badge ${overLimit ? 'is-over' : ''}" id="quiz-prev-word-badge">${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}</span>
-                </div>`
-              : ''
-          }
-          ${
-            isChecked && evalRes.status !== 'correct'
-              ? `<div class="quiz-hint-line" style="color:#15803D;">Accepted: ${escapeHtml((sa.acceptedAnswers || []).join(' / '))}</div>`
-              : ''
-          }
-        </div>
-      `;
-    } else if (q.type === 'free_text') {
-      const w = q.writing || {};
-      const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(w.maxWords) || FREE_TEXT_MAX_WORDS));
-      const val = typeof response === 'string' ? response : '';
-      const words = countWords(val);
-      const overLimit = words > maxW;
-      const nearLimit = !overLimit && words >= Math.floor(maxW * 0.85);
-      bodyHtml = `
-        <div class="quiz-prompt-display">${escapeHtml(q.questionText)}</div>
-        <div class="quiz-field">
-          <textarea
-            class="quiz-textarea"
-            id="quiz-prev-freetext-input"
-            rows="7"
-            placeholder="Write your response here (maximum ${maxW} words)..."
-            ${isChecked ? 'disabled' : ''}
-          >${escapeHtml(val)}</textarea>
-          <div class="quiz-word-counter-row">
-            <span class="quiz-word-badge ${overLimit ? 'is-over' : nearLimit ? 'is-near' : ''}" id="quiz-prev-word-badge">
-              ${escapeHtml(t('quizWordsCounter', { n: words, max: maxW }))}
-            </span>
-            ${overLimit ? `<span class="quiz-hint-line" style="color:#DC2626;" id="quiz-prev-over-msg">${escapeHtml(t('quizOverLimitWarn', { max: maxW }))}</span>` : '<span id="quiz-prev-over-msg"></span>'}
-          </div>
-        </div>
-        ${
-          isChecked && (w.sampleAnswer || w.rubricNotes)
-            ? `<div class="quiz-subpanel">
-                ${w.sampleAnswer ? `<div><strong>${escapeHtml(t('quizFreeSample'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13.5px;line-height:1.5;">${escapeHtml(w.sampleAnswer)}</div></div>` : ''}
-                ${w.rubricNotes ? `<div><strong>${escapeHtml(t('quizFreeRubric'))}:</strong><div style="margin-top:4px;white-space:pre-wrap;font-size:13px;color:var(--ink-secondary);">${escapeHtml(w.rubricNotes)}</div></div>` : ''}
-              </div>`
-            : ''
-        }
-      `;
-    }
+    const bodyHtml = renderQuestionBodyHtml(q, { isChecked, evalRes, batchMode: false });
 
     const freeOverBlocked =
       q.type === 'free_text' &&
@@ -1009,7 +1380,10 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
               })
               .join('')}
           </div>
-          <span class="quiz-count-chip" style="border-left:0;">${safeIdx + 1} / ${questions.length}</span>
+          <div style="display:inline-flex;align-items:center;gap:10px;">
+            <span class="quiz-count-chip" style="border-left:0;">${safeIdx + 1} / ${questions.length}</span>
+            ${layoutSwitchHtml}
+          </div>
         </div>
 
         <article class="quiz-stage-card">
@@ -1159,6 +1533,8 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         mode = nextMode;
         if (nextMode === 'preview') {
           previewShuffleSeed = Date.now();
+          previewBatchIdx = 0;
+          openAccordionQid = '';
         }
         showSummary = false;
         previewIdx = selectedIdx;
@@ -1187,6 +1563,180 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       quiz.subtitle = e.target.value;
       scheduleSave();
     });
+
+    rootEl.querySelectorAll('[data-rail-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        railTab = btn.dataset.railTab === 'batches' ? 'batches' : 'questions';
+        render();
+      });
+    });
+
+    if (railTab === 'batches') {
+      const ensureCustom = () => {
+        if (!quiz.batchConfig || typeof quiz.batchConfig !== 'object') {
+          quiz.batchConfig = { mode: 'auto', customBatches: [] };
+        }
+        if (!Array.isArray(quiz.batchConfig.customBatches) || quiz.batchConfig.customBatches.length === 0) {
+          quiz.batchConfig.customBatches = buildAutoBatchesForCustom(questions, getLang());
+        } else {
+          const synced = resolveQuizBatches(quiz, getLang(), { includeEmptyCustom: true });
+          quiz.batchConfig.customBatches = synced.map((b) => ({
+            id: b.id,
+            title: b.title,
+            type: b.type,
+            questionIds: [...b.questionIds]
+          }));
+        }
+      };
+
+      rootEl.querySelectorAll('[data-batch-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.dataset.batchMode === 'custom' ? 'custom' : 'auto';
+          if (nextMode === 'custom') {
+            ensureCustom();
+            quiz.batchConfig.mode = 'custom';
+          } else {
+            if (!quiz.batchConfig) quiz.batchConfig = { mode: 'auto', customBatches: [] };
+            quiz.batchConfig.mode = 'auto';
+          }
+          scheduleSave();
+          render();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-title]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          ensureCustom();
+          const b = quiz.batchConfig.customBatches.find((x) => x.id === inp.dataset.batchTitle);
+          if (b) {
+            b.title = inp.value;
+            scheduleSave();
+          }
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-split]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ensureCustom();
+          const idx = quiz.batchConfig.customBatches.findIndex((x) => x.id === btn.dataset.batchSplit);
+          if (idx < 0) return;
+          const b = quiz.batchConfig.customBatches[idx];
+          if (b.questionIds.length < 2) return;
+          const mid = Math.ceil(b.questionIds.length / 2);
+          const firstIds = b.questionIds.slice(0, mid);
+          const secondIds = b.questionIds.slice(mid);
+          const cleanBase = b.title.replace(/\s*\(\d+\)\s*$/, '').trim();
+          b.questionIds = firstIds;
+          b.title = `${cleanBase} (1)`;
+          quiz.batchConfig.customBatches.splice(idx + 1, 0, {
+            id: `batch-${b.type}-${Date.now().toString(36)}`,
+            title: `${cleanBase} (2)`,
+            type: b.type,
+            questionIds: secondIds
+          });
+          scheduleSave();
+          render();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-add-same]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ensureCustom();
+          const tp = btn.dataset.batchAddSame || 'mcq_single';
+          const meta = QUIZ_TYPE_BY_ID[tp] || QUIZ_TYPE_BY_ID.mcq_single;
+          const label = getLang() === 'en' ? meta.labelEn : meta.labelVi;
+          const countSame = quiz.batchConfig.customBatches.filter((x) => x.type === tp).length + 1;
+          quiz.batchConfig.customBatches.push({
+            id: `batch-${tp}-${Date.now().toString(36)}`,
+            title: `${label} (${countSame})`,
+            type: tp,
+            questionIds: []
+          });
+          scheduleSave();
+          render();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ensureCustom();
+          const delId = btn.dataset.batchDel;
+          const targetIdx = quiz.batchConfig.customBatches.findIndex((x) => x.id === delId);
+          if (targetIdx < 0) return;
+          const rem = quiz.batchConfig.customBatches[targetIdx];
+          const sibling = quiz.batchConfig.customBatches.find((x) => x.id !== delId && x.type === rem.type);
+          if (!sibling) return;
+          sibling.questionIds.push(...rem.questionIds);
+          quiz.batchConfig.customBatches.splice(targetIdx, 1);
+          scheduleSave();
+          render();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-q-drag]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const idx = Number(chip.dataset.qIdx);
+          if (Number.isInteger(idx) && idx !== selectedIdx) {
+            selectedIdx = idx;
+            render();
+          }
+        });
+        chip.addEventListener('dragstart', (e) => {
+          draggedBatchQ = {
+            qid: chip.dataset.batchQDrag || '',
+            type: chip.dataset.batchQType || '',
+            fromBatchId: chip.dataset.batchFrom || ''
+          };
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', draggedBatchQ.qid);
+          }
+          chip.classList.add('is-dragging');
+        });
+        chip.addEventListener('dragend', () => {
+          draggedBatchQ = null;
+          chip.classList.remove('is-dragging');
+          rootEl.querySelectorAll('.quiz-batch-card').forEach((c) => {
+            c.classList.remove('is-drop-valid', 'is-drop-invalid');
+          });
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-drop]').forEach((card) => {
+        const dropType = card.dataset.batchDropType || '';
+        const dropId = card.dataset.batchDrop || '';
+        card.addEventListener('dragover', (e) => {
+          if (!draggedBatchQ) return;
+          if (draggedBatchQ.type === dropType) {
+            e.preventDefault();
+            card.classList.add('is-drop-valid');
+            card.classList.remove('is-drop-invalid');
+          } else {
+            card.classList.add('is-drop-invalid');
+            card.classList.remove('is-drop-valid');
+          }
+        });
+        card.addEventListener('dragleave', () => {
+          card.classList.remove('is-drop-valid', 'is-drop-invalid');
+        });
+        card.addEventListener('drop', (e) => {
+          card.classList.remove('is-drop-valid', 'is-drop-invalid');
+          if (!draggedBatchQ || draggedBatchQ.type !== dropType || draggedBatchQ.fromBatchId === dropId) return;
+          e.preventDefault();
+          ensureCustom();
+          const fromB = quiz.batchConfig.customBatches.find((x) => x.id === draggedBatchQ.fromBatchId);
+          const toB = quiz.batchConfig.customBatches.find((x) => x.id === dropId);
+          if (!fromB || !toB) return;
+          fromB.questionIds = fromB.questionIds.filter((id) => id !== draggedBatchQ.qid);
+          if (!toB.questionIds.includes(draggedBatchQ.qid)) {
+            toB.questionIds.push(draggedBatchQ.qid);
+          }
+          draggedBatchQ = null;
+          scheduleSave();
+          render();
+        });
+      });
+    }
 
     rootEl.querySelectorAll('.quiz-q-item').forEach((card) => {
       card.addEventListener('click', (e) => {
@@ -1524,7 +2074,25 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
 
   function bindPreviewEvents() {
     const questions = quiz.questions || [];
-    const q = questions[previewIdx];
+    const qMap = new Map(questions.map((item) => [item.id, item]));
+    const preserveScrollRender = () => {
+      const wrap = rootEl.querySelector('.quiz-stage-scroll') || rootEl.querySelector('.quiz-preview-wrap');
+      const st = wrap ? wrap.scrollTop : 0;
+      render();
+      const wrapAfter = rootEl.querySelector('.quiz-stage-scroll') || rootEl.querySelector('.quiz-preview-wrap');
+      if (wrapAfter && st > 0) wrapAfter.scrollTop = st;
+    };
+
+    rootEl.querySelectorAll('[data-prev-layout]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextLayout = btn.dataset.prevLayout === 'single' ? 'single' : 'batch';
+        if (nextLayout === previewLayout) return;
+        previewLayout = nextLayout;
+        showSummary = false;
+        openAccordionQid = '';
+        render();
+      });
+    });
 
     rootEl.querySelectorAll('[data-prev-jump]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1534,88 +2102,173 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       });
     });
 
+    rootEl.querySelectorAll('[data-prev-batch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        showSummary = false;
+        previewBatchIdx = Number(btn.dataset.prevBatch) || 0;
+        openAccordionQid = '';
+        render();
+      });
+    });
+
     rootEl.querySelector('[data-prev-action="retry-all"]')?.addEventListener('click', () => {
       responsesByQid.clear();
       checkedByQid.clear();
+      checkedBatchIds.clear();
       previewShuffleSeed = Date.now();
       showSummary = false;
       previewIdx = 0;
+      previewBatchIdx = 0;
+      openAccordionQid = '';
       render();
     });
 
-    if (!q || showSummary) return;
+    if (showSummary) return;
 
     rootEl.querySelectorAll('[data-prev-choice]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (checkedByQid.has(q.id)) return;
+        const qid = btn.dataset.prevQid;
+        const targetQ = qMap.get(qid);
+        if (!targetQ || checkedByQid.has(targetQ.id)) return;
         const optId = btn.dataset.prevChoice;
-        if (q.type === 'mcq_multi') {
-          const prev = Array.isArray(responsesByQid.get(q.id)) ? [...responsesByQid.get(q.id)] : [];
+        if (targetQ.type === 'mcq_multi') {
+          const prev = Array.isArray(responsesByQid.get(targetQ.id)) ? [...responsesByQid.get(targetQ.id)] : [];
           const i = prev.indexOf(optId);
           if (i >= 0) prev.splice(i, 1);
           else prev.push(optId);
-          responsesByQid.set(q.id, prev);
+          responsesByQid.set(targetQ.id, prev);
         } else {
-          responsesByQid.set(q.id, optId);
+          responsesByQid.set(targetQ.id, optId);
         }
-        render();
+        preserveScrollRender();
       });
     });
 
     rootEl.querySelectorAll('[data-prev-match]').forEach((sel) => {
       sel.addEventListener('change', () => {
-        if (checkedByQid.has(q.id)) return;
-        const prev = responsesByQid.get(q.id);
+        const targetQ = qMap.get(sel.dataset.prevQid);
+        if (!targetQ || checkedByQid.has(targetQ.id)) return;
+        const prev = responsesByQid.get(targetQ.id);
         const map = prev && typeof prev === 'object' ? { ...prev } : {};
         map[sel.dataset.prevMatch] = sel.value;
-        responsesByQid.set(q.id, map);
+        responsesByQid.set(targetQ.id, map);
       });
     });
 
     rootEl.querySelectorAll('[data-prev-blank]').forEach((inp) => {
       inp.addEventListener('input', () => {
-        if (checkedByQid.has(q.id)) return;
-        const prev = responsesByQid.get(q.id);
+        const targetQ = qMap.get(inp.dataset.prevQid);
+        if (!targetQ || checkedByQid.has(targetQ.id)) return;
+        const prev = responsesByQid.get(targetQ.id);
         const map = prev && typeof prev === 'object' ? { ...prev } : {};
         map[inp.dataset.prevBlank] = inp.value;
-        responsesByQid.set(q.id, map);
+        responsesByQid.set(targetQ.id, map);
       });
     });
 
-    rootEl.querySelector('#quiz-prev-short-input')?.addEventListener('input', (e) => {
-      if (checkedByQid.has(q.id)) return;
-      responsesByQid.set(q.id, e.target.value);
-      const maxW = Number(q.shortAnswer?.maxWords) || 0;
-      const badge = rootEl.querySelector('#quiz-prev-word-badge');
-      if (maxW > 0 && badge) {
-        const w = countWords(e.target.value);
-        badge.className = `quiz-word-badge ${w > maxW ? 'is-over' : ''}`;
-        badge.textContent = t('quizWordsCounter', { n: w, max: maxW });
-      }
+    rootEl.querySelectorAll('[data-prev-short]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const targetQ = qMap.get(inp.dataset.prevQid);
+        if (!targetQ || checkedByQid.has(targetQ.id)) return;
+        responsesByQid.set(targetQ.id, inp.value);
+        const maxW = Number(targetQ.shortAnswer?.maxWords) || 0;
+        const badge = rootEl.querySelector(`[data-prev-word-badge="${CSS.escape(targetQ.id)}"]`);
+        if (maxW > 0 && badge) {
+          const w = countWords(inp.value);
+          badge.className = `quiz-word-badge ${w > maxW ? 'is-over' : ''}`;
+          badge.textContent = t('quizWordsCounter', { n: w, max: maxW });
+        }
+      });
     });
 
-    rootEl.querySelector('#quiz-prev-freetext-input')?.addEventListener('input', (e) => {
-      if (checkedByQid.has(q.id)) return;
-      const val = e.target.value;
-      responsesByQid.set(q.id, val);
-      const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(q.writing?.maxWords) || FREE_TEXT_MAX_WORDS));
-      const words = countWords(val);
-      const over = words > maxW;
-      const near = !over && words >= Math.floor(maxW * 0.85);
-      const badge = rootEl.querySelector('#quiz-prev-word-badge');
-      if (badge) {
-        badge.className = `quiz-word-badge ${over ? 'is-over' : near ? 'is-near' : ''}`;
-        badge.textContent = t('quizWordsCounter', { n: words, max: maxW });
-      }
-      const overMsg = rootEl.querySelector('#quiz-prev-over-msg');
-      if (overMsg) {
-        overMsg.textContent = over ? t('quizOverLimitWarn', { max: maxW }) : '';
-        overMsg.className = over ? 'quiz-hint-line' : '';
-        overMsg.style.color = over ? '#DC2626' : '';
-      }
-      const checkBtn = rootEl.querySelector('#quiz-prev-check-btn');
-      if (checkBtn) checkBtn.disabled = over;
+    rootEl.querySelectorAll('[data-prev-freetext]').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        const targetQ = qMap.get(ta.dataset.prevQid);
+        if (!targetQ || checkedByQid.has(targetQ.id)) return;
+        const val = ta.value;
+        responsesByQid.set(targetQ.id, val);
+        const maxW = Math.min(FREE_TEXT_MAX_WORDS, Math.max(1, Number(targetQ.writing?.maxWords) || FREE_TEXT_MAX_WORDS));
+        const words = countWords(val);
+        const over = words > maxW;
+        const near = !over && words >= Math.floor(maxW * 0.85);
+        const badge = rootEl.querySelector(`[data-prev-word-badge="${CSS.escape(targetQ.id)}"]`);
+        if (badge) {
+          badge.className = `quiz-word-badge ${over ? 'is-over' : near ? 'is-near' : ''}`;
+          badge.textContent = t('quizWordsCounter', { n: words, max: maxW });
+        }
+        const overMsg = rootEl.querySelector(`[data-prev-over-msg="${CSS.escape(targetQ.id)}"]`);
+        if (overMsg) {
+          overMsg.textContent = over ? t('quizOverLimitWarn', { max: maxW }) : '';
+          overMsg.className = over ? 'quiz-hint-line' : '';
+          overMsg.style.color = over ? '#DC2626' : '';
+        }
+        if (previewLayout === 'single') {
+          const checkBtn = rootEl.querySelector('#quiz-prev-check-btn');
+          if (checkBtn) checkBtn.disabled = over;
+        }
+      });
     });
+
+    if (previewLayout === 'batch') {
+      const batches = resolveQuizBatches(quiz, getLang(), { includeEmptyCustom: false });
+      const activeBatch = batches[previewBatchIdx];
+      if (activeBatch) {
+        rootEl.querySelectorAll('[data-batch-action="check-batch"]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            for (const qItem of activeBatch.questions) {
+              const result = evaluateQuestionResponse(qItem, responsesByQid.get(qItem.id));
+              checkedByQid.set(qItem.id, result);
+            }
+            checkedBatchIds.add(activeBatch.id);
+            openAccordionQid = '';
+            preserveScrollRender();
+          });
+        });
+
+        rootEl.querySelectorAll('[data-batch-action="reset-batch"]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            for (const qItem of activeBatch.questions) {
+              responsesByQid.delete(qItem.id);
+              checkedByQid.delete(qItem.id);
+            }
+            checkedBatchIds.delete(activeBatch.id);
+            openAccordionQid = '';
+            preserveScrollRender();
+          });
+        });
+      }
+
+      rootEl.querySelector('[data-batch-action="prev-batch"]')?.addEventListener('click', () => {
+        if (previewBatchIdx > 0) {
+          previewBatchIdx -= 1;
+          openAccordionQid = '';
+          render();
+        }
+      });
+      rootEl.querySelector('[data-batch-action="next-batch"]')?.addEventListener('click', () => {
+        if (previewBatchIdx < batches.length - 1) {
+          previewBatchIdx += 1;
+          openAccordionQid = '';
+          render();
+        }
+      });
+      rootEl.querySelector('[data-prev-action="summary"]')?.addEventListener('click', () => {
+        showSummary = true;
+        render();
+      });
+
+      rootEl.querySelectorAll('[data-batch-acc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const qid = btn.dataset.batchAcc || '';
+          openAccordionQid = openAccordionQid === qid ? '' : qid;
+          preserveScrollRender();
+        });
+      });
+      return;
+    }
+
+    const q = questions[previewIdx];
+    if (!q) return;
 
     rootEl.querySelector('[data-prev-action="check"]')?.addEventListener('click', () => {
       const result = evaluateQuestionResponse(q, responsesByQid.get(q.id));
@@ -1708,6 +2361,8 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       return;
     }
     const prevRailScroll = rootEl.querySelector('.quiz-q-list')?.scrollTop ?? 0;
+    const prevBatchRailScroll = rootEl.querySelector('.quiz-batch-rail-list')?.scrollTop ?? 0;
+    const prevWindowScroll = window.scrollY || 0;
     document.title = `${quiz.title} - Quiz`;
     rootEl.innerHTML = `
       <div class="quiz-shell paper-grid">
@@ -1716,10 +2371,22 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         ${renderGuideModal()}
       </div>
     `;
-    const nextRailList = rootEl.querySelector('.quiz-q-list');
-    if (nextRailList && prevRailScroll > 0) {
-      nextRailList.scrollTop = prevRailScroll;
+    const restoreScroll = () => {
+      if (destroyed) return;
+      const nextRailList = rootEl.querySelector('.quiz-q-list');
+      if (nextRailList && prevRailScroll > 0) {
+        nextRailList.scrollTop = prevRailScroll;
+      }
+      const nextBatchRailList = rootEl.querySelector('.quiz-batch-rail-list');
+      if (nextBatchRailList && prevBatchRailScroll > 0) {
+        nextBatchRailList.scrollTop = prevBatchRailScroll;
+      }
+    };
+    restoreScroll();
+    if (mode === 'editor' && prevWindowScroll > 0) {
+      window.scrollTo(0, prevWindowScroll);
     }
+    requestAnimationFrame(restoreScroll);
     bindTopbarAndWorkspaceEvents();
   }
 

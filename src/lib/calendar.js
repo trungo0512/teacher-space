@@ -263,6 +263,13 @@ export function updatePriorityMeta(priorityId, patch = {}, lang = 'vi') {
 }
 
 export function resolveTagMeta(item = {}, lang = 'vi') {
+  if (item && item.source === 'gcal') {
+    return {
+      id: 'gcal',
+      label: item.feedLabel || 'Google Calendar',
+      color: normalizeHexColor(item.color, '#0EA5E9')
+    };
+  }
   if (item && item.source === 'class') {
     return {
       id: 'class',

@@ -76,7 +76,7 @@ function registerDeck(folder, subfolder, slug, mod, relDir) {
     subtitle: data.subtitle || data.meta?.subtitle || '',
     date: data.date || data.meta?.date || '',
     author: data.author || data.meta?.author || '',
-    defaultTheme: data.defaultTheme || 'lucky-charm',
+    defaultTheme: data.defaultTheme || 'du-kich',
     defaultGrid: data.defaultGrid !== false,
     slides: Array.isArray(data.slides) ? data.slides : []
   });
@@ -236,7 +236,7 @@ export async function hydrateDecksFromServer() {
         subtitle: d.subtitle || '',
         date: d.date || '',
         author: d.author || '',
-        defaultTheme: d.defaultTheme || 'lucky-charm',
+        defaultTheme: d.defaultTheme || 'du-kich',
         defaultGrid: d.defaultGrid !== false,
         slides: Array.isArray(d.slides) ? d.slides : []
       });

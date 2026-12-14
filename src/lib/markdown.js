@@ -15,21 +15,30 @@ export function escapeHtml(str) {
  *   *keyword*     -> <em class="em-serif">keyword</em>
  *   \n            -> <br>
  */
+const UNDERLINE = /(?<!_)__(?!_)([^\n]+?)(?<!_)__(?!_)/g;
+const STRIKE = /~~([^\n]+?)~~/g;
+const INLINE_EXAMPLE = /`([^`\n]+?)`/g;
+
+function formatText(html) {
+  return html
+    .replace(/==([\s\S]+?)==/g, '<span class="hl">$1</span>')
+    .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(UNDERLINE, '<u>$1</u>')
+    .replace(STRIKE, '<s>$1</s>')
+    .replace(/\*([^*\n]+?)\*/g, '<em class="em-serif">$1</em>')
+    .replace(/\n/g, '<br>');
+}
+
 export function parseInline(text) {
   if (!text) return '';
-  let html = escapeHtml(text);
-
-  // Highlight ==...==
-  html = html.replace(/==([\s\S]+?)==/g, '<span class="hl">$1</span>');
-
-  // Bold **...**
-  html = html.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
+  const examples = [];
+  const marker = '\u0000';
 
   // Monospace English examples:
   //   `item`
   //   `item|short meaning`
   //   `prefix ??hiddenAnswer|short meaning` (click-to-reveal exercise pill + hover meaning)
-  html = html.replace(/`([^`\n]+?)`/g, (_, inner) => {
+  const source = escapeHtml(text).replaceAll(marker, '').replace(INLINE_EXAMPLE, (_, inner) => {
     const pipeIdx = inner.indexOf('|');
     const rawExpr = pipeIdx > 0 ? inner.slice(0, pipeIdx).trim() : inner;
     const tip = pipeIdx > 0 ? inner.slice(pipeIdx + 1).trim() : '';
@@ -43,22 +52,16 @@ export function parseInline(text) {
       const hidden = closeIdx !== -1 ? rest.slice(0, closeIdx) : rest;
       const suffix = closeIdx !== -1 ? rest.slice(closeIdx + 2) : '';
       const cls = tip ? 'ex-mono has-tip has-reveal' : 'ex-mono has-reveal';
-      return `<span class="${cls}" tabindex="0" role="button"${tipAttr}>${prefix}<span class="ex-slot"><span class="ex-mask">...</span><span class="ex-ans">${hidden}</span></span>${suffix}</span>`;
+      examples.push(`<span class="${cls}" tabindex="0" role="button"${tipAttr}>${formatText(prefix)}<span class="ex-slot"><span class="ex-mask">...</span><span class="ex-ans">${formatText(hidden)}</span></span>${formatText(suffix)}</span>`);
+    } else {
+      const body = formatText(rawExpr);
+      examples.push(tip
+        ? `<span class="ex-mono has-tip" tabindex="0"${tipAttr}>${body}</span>`
+        : `<span class="ex-mono">${body}</span>`);
     }
-
-    if (tip) {
-      return `<span class="ex-mono has-tip" tabindex="0"${tipAttr}>${rawExpr}</span>`;
-    }
-    return `<span class="ex-mono">${rawExpr}</span>`;
+    return `${marker}${examples.length - 1}${marker}`;
   });
-
-  // Playfair Italic *...* (Decorative emphasis for titles & quotes)
-  html = html.replace(/\*([^*\n]+?)\*/g, '<em class="em-serif">$1</em>');
-
-  // Line breaks
-  html = html.replace(/\n/g, '<br>');
-
-  return html;
+  return formatText(source).replace(/\u0000(\d+)\u0000/g, (_, index) => examples[index]);
 }
 
 /**
@@ -69,6 +72,8 @@ export function stripMarkup(text) {
   return String(text)
     .replace(/==([\s\S]+?)==/g, '$1')
     .replace(/\*\*([\s\S]+?)\*\*/g, '$1')
+    .replace(UNDERLINE, '$1')
+    .replace(STRIKE, '$1')
     .replace(/`([^`\n|]+?)(?:\|[^`\n]+?)?`/g, (_, expr) => expr.replace(/\?\?/g, ''))
     .replace(/\*([^*\n]+?)\*/g, '$1')
     .replace(/\n+/g, ' ')

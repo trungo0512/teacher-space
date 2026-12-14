@@ -105,7 +105,7 @@ export function mountClassesPresenter(
 ) {
   document.body.className = 'paper-grid mode-classes';
   document.title = `${t('clsTitle')} - Teacher Space`;
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
 
   let classes = [];
@@ -718,7 +718,7 @@ export function mountClassesPresenter(
           <div class="cls-form-row-2">
             <label class="cls-field cls-field-grow">
               <span>${escapeHtml(t('clsFieldName'))} *</span>
-              <input type="text" id="cls-form-name" name="name" required autocomplete="off" maxlength="120" value="${escapeHtml(classDraft.name)}" placeholder="e.g. Academic Writing K12">
+              <input type="text" id="cls-form-name" name="name" required autocomplete="off" maxlength="120" value="${escapeHtml(classDraft.name)}" placeholder="VD: IELTS Foundation K12">
             </label>
             <div class="cls-field cls-field-code">
               <span>${escapeHtml(t('clsFieldCode'))}</span>
@@ -741,7 +741,7 @@ export function mountClassesPresenter(
           </div>
           <div class="cls-field cls-suggest-wrap">
             <label for="cls-form-syllabus">${escapeHtml(t('clsFieldSyllabus'))}</label>
-            <input type="text" id="cls-form-syllabus" name="syllabus" autocomplete="off" maxlength="160" value="${escapeHtml(classDraft.syllabus)}" placeholder="Course Syllabus 32 lessons">
+            <input type="text" id="cls-form-syllabus" name="syllabus" autocomplete="off" maxlength="160" value="${escapeHtml(classDraft.syllabus)}" placeholder="IELTS Foundation 32 buổi">
             <div id="cls-suggest-slot-syllabus">${renderSuggestMenuHtml('syllabus', classDraft.syllabus)}</div>
           </div>
         </div>

@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, BubbleMenu, useEditor } from '@tiptap/react';
-import { TextSelection } from '@tiptap/pm/state';
+import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { t, onLangChange, getLang } from '../lib/i18n.js';
 import { sanitizeMergedHtml, sanitizeKeepSourceHtml, plainTextToHtml } from '../lib/notePaste.js';
 import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
 import { createEmptyNotePage } from '../lib/notes.js';
+import { exportNoteToPdf, exportNoteToPngBatch } from '../lib/noteExport.js';
+import { parseDocxFileToNotePages } from '../lib/docxImport.js';
 import { getVisualLineRangeAtY, isInLeftSelectionGutter } from '../lib/noteLineSelection.js';
 import { createNoteExtensions, extractPageSummary, renderNotePageHtml, sanitizeNoteDoc } from './noteExtensions.jsx';
+import { diagramText, openDiagramLibrary } from './diagramLibrary.js';
 
 const A4_BASE_W = 794;
 const A4_BASE_H = 1123;
@@ -213,6 +216,12 @@ const NOTE_SVG = {
     <svg viewBox="0 0 16 16" fill="currentColor">
       <path d="M4.5 3.4a.7.7 0 0 1 1-.6l7.5 4.6a.7.7 0 0 1 0 1.2l-7.5 4.6a.7.7 0 0 1-1-.6V3.4Z" />
     </svg>
+  ),
+  exportDoc: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.4v7.2M5.2 6.8 8 9.6l2.8-2.8" />
+      <path d="M2.8 11.4v1.4a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.4" />
+    </svg>
   )
 };
 
@@ -293,7 +302,7 @@ export function NoteEditorApp({
   const [rightTab, setRightTab] = useState('insert'); // 'insert' | 'format'
   const [lineSpacing, setLineSpacing] = useState('normal'); // 'compact' | 'normal' | 'relaxed'
   const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'unsaved' | 'error'
-  const [activeTheme, setActiveTheme] = useState(() => applyTheme(getSavedTheme('lucky-charm')));
+  const [activeTheme, setActiveTheme] = useState(() => applyTheme(getSavedTheme('du-kich')));
   const [gridOn, setGridOn] = useState(() => applyGrid(getSavedGrid(true)));
   const [presentZoom, setPresentZoom] = useState(1.0);
   const [presentFitScale, setPresentFitScale] = useState(0.75);
@@ -309,6 +318,9 @@ export function NoteEditorApp({
   const [pasteMenu, setPasteMenu] = useState(null);
   const [renamingPageId, setRenamingPageId] = useState(null);
   const [renamingPageVal, setRenamingPageVal] = useState('');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(''); // '' | 'pdf' | 'png' | 'docx'
+  const [exportLabel, setExportLabel] = useState('');
   const [, setLangTick] = useState(0);
   const [, setToolbarTick] = useState(0);
 
@@ -327,12 +339,15 @@ export function NoteEditorApp({
   docFontRef.current = docFont;
   const pageSummariesRef = useRef([]);
   const syncingEditorRef = useRef(false);
+  const pageUndoStackRef = useRef([]);
   const saveTimerRef = useRef(null);
   const dirtyRef = useRef(false);
   const marginDragRef = useRef(false);
   const marginCleanupRef = useRef(null);
 
   const fileInputRef = useRef(null);
+  const docxInputRef = useRef(null);
+  const exportWrapRef = useRef(null);
   const stageEditRef = useRef(null);
   const activeSheetRef = useRef(null);
   const leftPaneRef = useRef(null);
@@ -514,7 +529,7 @@ export function NoteEditorApp({
   );
 
   const uploadAndInsertImage = useCallback(
-    async (file, targetEditor) => {
+    async (file, targetEditor, diagramOptions) => {
       if (!file || !targetEditor) return;
       const mime = String(file.type || '').toLowerCase();
       if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
@@ -529,14 +544,23 @@ export function NoteEditorApp({
             'X-Note-Slug': encodeURIComponent(slug),
             'X-Image-Filename': encodeURIComponent(file.name || 'pasted-image.png')
           },
-          body: file
+          body: file,
+          signal: diagramOptions?.signal
         });
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok && data.url) {
-          targetEditor.chain().focus().setImage({ src: data.url }).run();
-          return;
+          if (diagramOptions) {
+            diagramOptions.assertCurrent();
+            return targetEditor.chain().insertContentAt(diagramOptions.position, {
+              type: 'image', attrs: { src: data.url, alt: diagramOptions.title }
+            }).run();
+          }
+          return targetEditor.chain().focus().setImage({ src: data.url }).run();
         }
-      } catch {}
+      } catch (error) {
+        if (diagramOptions) throw error;
+      }
+      if (diagramOptions) return false;
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === 'string') {
@@ -665,6 +689,59 @@ export function NoteEditorApp({
     });
   }, []);
 
+  const loadPageIntoEditor = useCallback((ed, pageContent, focusAt = '') => {
+    if (!ed || ed.isDestroyed) return;
+    const clean = sanitizeNoteDoc(pageContent);
+    syncingEditorRef.current = true;
+    try {
+      const nextDoc = ed.state.schema.nodeFromJSON(clean);
+      const nextState = EditorState.create({
+        schema: ed.state.schema,
+        doc: nextDoc,
+        plugins: ed.state.plugins
+      });
+      ed.view.updateState(nextState);
+    } catch {
+      ed.commands.setContent(clean, false);
+    } finally {
+      syncingEditorRef.current = false;
+    }
+    if (focusAt === 'start') {
+      requestAnimationFrame(() => ed.commands.focus('start'));
+      setTimeout(() => ed.commands.focus('start'), 50);
+    } else if (focusAt === 'end') {
+      requestAnimationFrame(() => ed.commands.focus('end'));
+      setTimeout(() => ed.commands.focus('end'), 50);
+    }
+  }, []);
+
+  const pushPageUndoSnapshot = useCallback((pagesList, idx) => {
+    try {
+      const cloned = JSON.parse(JSON.stringify(pagesList || pagesRef.current));
+      pageUndoStackRef.current.push({ pages: cloned, activeIdx: idx });
+      if (pageUndoStackRef.current.length > 20) {
+        pageUndoStackRef.current.shift();
+      }
+    } catch {}
+  }, []);
+
+  const undoLastPageOperation = useCallback(() => {
+    const snap = pageUndoStackRef.current.pop();
+    const ed = editorRef.current;
+    if (!snap || !Array.isArray(snap.pages) || snap.pages.length === 0) return false;
+    const safeIdx = Math.max(0, Math.min(snap.pages.length - 1, Number(snap.activeIdx) || 0));
+    pagesRef.current = snap.pages;
+    setPages(snap.pages);
+    activeIdxRef.current = safeIdx;
+    setActivePageIdx(safeIdx);
+    if (ed && snap.pages[safeIdx]) {
+      loadPageIntoEditor(ed, snap.pages[safeIdx].content, 'end');
+    }
+    scrollToPageTop(safeIdx, { smooth: true });
+    scheduleSave(snap.pages, null, null);
+    return true;
+  }, [loadPageIntoEditor, scheduleSave, scrollToPageTop]);
+
   const switchToPage = useCallback(
     (nextIdx, { scrollToTop = false } = {}) => {
       const safeIdx = Math.max(0, Math.min(pagesRef.current.length - 1, nextIdx));
@@ -687,14 +764,11 @@ export function NoteEditorApp({
       activeIdxRef.current = safeIdx;
       setActivePageIdx(safeIdx);
       if (editor && updatedPages[safeIdx]) {
-        syncingEditorRef.current = true;
-        editor.commands.setContent(updatedPages[safeIdx].content, false);
-        syncingEditorRef.current = false;
+        loadPageIntoEditor(editor, updatedPages[safeIdx].content, scrollToTop ? 'start' : '');
       }
 
       if (scrollToTop) {
         scrollToPageTop(safeIdx);
-        requestAnimationFrame(() => editor?.commands.focus('start'));
       }
 
       if (typeof window !== 'undefined') {
@@ -704,7 +778,7 @@ export function NoteEditorApp({
         }
       }
     },
-    [editor, mode, slug, scrollToPageTop]
+    [editor, loadPageIntoEditor, mode, slug, scrollToPageTop]
   );
 
   const enterPresentMode = useCallback(() => {
@@ -733,6 +807,7 @@ export function NoteEditorApp({
         editor && mode === 'edit'
           ? pagesRef.current.map((p, i) => (i === activeIdxRef.current ? { ...p, content: editor.getJSON() } : p))
           : pagesRef.current;
+      pushPageUndoSnapshot(basePages, activeIdxRef.current);
       const newPage = createEmptyNotePage(createPageId(), '');
       const insertPos = Math.max(0, Math.min(basePages.length, afterIdx + 1));
       const next = [...basePages.slice(0, insertPos), newPage, ...basePages.slice(insertPos)];
@@ -741,24 +816,191 @@ export function NoteEditorApp({
       activeIdxRef.current = insertPos;
       setActivePageIdx(insertPos);
       if (editor) {
-        syncingEditorRef.current = true;
-        editor.commands.setContent(newPage.content, false);
-        syncingEditorRef.current = false;
-        requestAnimationFrame(() => editor.commands.focus('start'));
-        setTimeout(() => editor.commands.focus('start'), 60);
+        loadPageIntoEditor(editor, newPage.content, 'start');
       }
       scrollToPageTop(insertPos, { smooth: true });
       scheduleSave(next, null, null);
     },
-    [editor, mode, scheduleSave, scrollToPageTop]
+    [editor, loadPageIntoEditor, mode, pushPageUndoSnapshot, scheduleSave, scrollToPageTop]
   );
 
-  handleKeyDownRef.current = (_view, event) => {
+  handleKeyDownRef.current = (view, event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
-      addA4Page(activeIdxRef.current);
+      const ed = editorRef.current;
+      if (!ed || !view?.state) {
+        addA4Page(activeIdxRef.current);
+        return true;
+      }
+
+      const curIdx = activeIdxRef.current;
+      const livePages = pagesRef.current.map((p, i) => (i === curIdx ? { ...p, content: ed.getJSON() } : p));
+      pushPageUndoSnapshot(livePages, curIdx);
+
+      const pos = view.state.selection.from;
+      const docSize = view.state.doc.content.size;
+      const isBlankPara = (n) =>
+        n?.type === 'paragraph' && (!Array.isArray(n.content) || n.content.length === 0);
+
+      let beforeJson;
+      let afterJson;
+      if (pos <= 1) {
+        beforeJson = sanitizeNoteDoc({ type: 'doc', content: [{ type: 'paragraph' }] });
+        afterJson = sanitizeNoteDoc(ed.getJSON());
+      } else if (pos >= docSize - 1) {
+        beforeJson = sanitizeNoteDoc(ed.getJSON());
+        afterJson = sanitizeNoteDoc({ type: 'doc', content: [{ type: 'paragraph' }] });
+      } else {
+        const beforeSlice = view.state.doc.cut(0, pos).toJSON();
+        const afterSlice = view.state.doc.cut(pos, docSize).toJSON();
+        const beforeBlocks = Array.isArray(beforeSlice?.content) ? [...beforeSlice.content] : [];
+        const afterBlocks = Array.isArray(afterSlice?.content) ? [...afterSlice.content] : [];
+        if (beforeBlocks.length > 1 && isBlankPara(beforeBlocks[beforeBlocks.length - 1])) {
+          beforeBlocks.pop();
+        }
+        if (afterBlocks.length > 1 && isBlankPara(afterBlocks[0])) {
+          afterBlocks.shift();
+        }
+        beforeJson = sanitizeNoteDoc({ type: 'doc', content: beforeBlocks });
+        afterJson = sanitizeNoteDoc({ type: 'doc', content: afterBlocks });
+      }
+
+      const newPage = { id: createPageId(), content: afterJson };
+      const insertPos = curIdx + 1;
+      const nextPages = [
+        ...livePages.slice(0, insertPos).map((p, i) => (i === curIdx ? { ...p, content: beforeJson } : p)),
+        newPage,
+        ...livePages.slice(insertPos)
+      ];
+
+      pagesRef.current = nextPages;
+      setPages(nextPages);
+      activeIdxRef.current = insertPos;
+      setActivePageIdx(insertPos);
+      loadPageIntoEditor(ed, afterJson, 'start');
+      scrollToPageTop(insertPos, { smooth: true });
+      scheduleSave(nextPages, null, null);
       return true;
     }
+
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'z'
+    ) {
+      const ed = editorRef.current;
+      if (ed && !ed.can().undo() && pageUndoStackRef.current.length > 0) {
+        event.preventDefault();
+        undoLastPageOperation();
+        return true;
+      }
+    }
+
+    if (
+      event.key === 'Backspace' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      activeIdxRef.current > 0
+    ) {
+      const sel = view?.state?.selection;
+      const $from = sel?.$from;
+      const atDocStart =
+        sel?.empty &&
+        $from &&
+        $from.parentOffset === 0 &&
+        $from.index(0) === 0 &&
+        ($from.depth <= 1 ||
+          ($from.depth === 2 && $from.index(1) === 0) ||
+          ($from.depth === 3 && $from.index(1) === 0 && $from.index(2) === 0));
+      if (!atDocStart) return false;
+
+      event.preventDefault();
+      const ed = editorRef.current;
+      const curIdx = activeIdxRef.current;
+      const prevIdx = curIdx - 1;
+      const allPages = pagesRef.current;
+      if (!ed || !allPages[prevIdx] || !allPages[curIdx]) return true;
+
+      const curJson = sanitizeNoteDoc(ed.getJSON());
+      const liveSnapshot = allPages.map((p, i) => (i === curIdx ? { ...p, content: curJson } : p));
+      pushPageUndoSnapshot(liveSnapshot, curIdx);
+
+      const isBlankPara = (n) =>
+        n?.type === 'paragraph' && (!Array.isArray(n.content) || n.content.length === 0);
+
+      const curBlocks = [...(curJson.content || [])];
+      const prevJson = sanitizeNoteDoc(allPages[prevIdx].content);
+      const prevBlocks = [...(prevJson.content || [])];
+
+      while (prevBlocks.length > 1 && isBlankPara(prevBlocks[prevBlocks.length - 1])) {
+        prevBlocks.pop();
+      }
+      while (curBlocks.length > 0 && isBlankPara(curBlocks[0])) {
+        curBlocks.shift();
+      }
+
+      if (curBlocks.length === 0) {
+        const nextPages = allPages
+          .map((p, i) => (i === prevIdx ? { ...p, content: sanitizeNoteDoc({ type: 'doc', content: prevBlocks }) } : p))
+          .filter((_, i) => i !== curIdx);
+        pagesRef.current = nextPages;
+        setPages(nextPages);
+        activeIdxRef.current = prevIdx;
+        setActivePageIdx(prevIdx);
+        loadPageIntoEditor(ed, nextPages[prevIdx].content, 'end');
+        scheduleSave(nextPages, null, null);
+        return true;
+      }
+
+      const firstBlk = curBlocks[0];
+      let pulledBlk = firstBlk;
+      if ((firstBlk.type === 'bulletList' || firstBlk.type === 'orderedList') && Array.isArray(firstBlk.content) && firstBlk.content.length > 1) {
+        pulledBlk = { type: firstBlk.type, ...(firstBlk.attrs ? { attrs: firstBlk.attrs } : {}), content: [firstBlk.content[0]] };
+        curBlocks[0] = { ...firstBlk, content: firstBlk.content.slice(1) };
+      } else {
+        curBlocks.shift();
+      }
+
+      const lastPrev = prevBlocks[prevBlocks.length - 1];
+      if (
+        lastPrev &&
+        (lastPrev.type === 'bulletList' || lastPrev.type === 'orderedList') &&
+        lastPrev.type === pulledBlk.type &&
+        Array.isArray(pulledBlk.content)
+      ) {
+        prevBlocks[prevBlocks.length - 1] = {
+          ...lastPrev,
+          content: [...(lastPrev.content || []), ...pulledBlk.content]
+        };
+      } else {
+        prevBlocks.push(pulledBlk);
+      }
+
+      const updatedPrevContent = sanitizeNoteDoc({ type: 'doc', content: prevBlocks });
+      let nextPages;
+      if (curBlocks.length === 0) {
+        nextPages = allPages
+          .map((p, i) => (i === prevIdx ? { ...p, content: updatedPrevContent } : p))
+          .filter((_, i) => i !== curIdx);
+      } else {
+        const updatedCurContent = sanitizeNoteDoc({ type: 'doc', content: curBlocks });
+        nextPages = allPages.map((p, i) =>
+          i === prevIdx ? { ...p, content: updatedPrevContent } : i === curIdx ? { ...p, content: updatedCurContent } : p
+        );
+      }
+
+      pagesRef.current = nextPages;
+      setPages(nextPages);
+      activeIdxRef.current = prevIdx;
+      setActivePageIdx(prevIdx);
+      loadPageIntoEditor(ed, updatedPrevContent, 'end');
+      scheduleSave(nextPages, null, null);
+      return true;
+    }
+
     return false;
   };
 
@@ -780,6 +1022,7 @@ export function NoteEditorApp({
   const deleteA4Page = useCallback(
     (idx) => {
       if (pagesRef.current.length <= 1) return;
+      pushPageUndoSnapshot(pagesRef.current, activeIdxRef.current);
       const next = pagesRef.current.filter((_, i) => i !== idx);
       const nextIdx = Math.max(
         0,
@@ -790,13 +1033,11 @@ export function NoteEditorApp({
       activeIdxRef.current = nextIdx;
       setActivePageIdx(nextIdx);
       if (editor && next[nextIdx]) {
-        syncingEditorRef.current = true;
-        editor.commands.setContent(next[nextIdx].content, false);
-        syncingEditorRef.current = false;
+        loadPageIntoEditor(editor, next[nextIdx].content, '');
       }
       scheduleSave(next, null, null);
     },
-    [editor, scheduleSave]
+    [editor, loadPageIntoEditor, pushPageUndoSnapshot, scheduleSave]
   );
 
   const recomputePresentScale = useCallback(() => {
@@ -821,6 +1062,8 @@ export function NoteEditorApp({
         e.preventDefault();
         clearTimeout(saveTimerRef.current);
         persistNote();
+      } else if (e.key === 'Escape') {
+        setExportMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -908,11 +1151,39 @@ export function NoteEditorApp({
     }
   }, [customLeftW, focusMode]);
 
+  const getDiagramTarget = useCallback(() => {
+    if (!editor || editor.isDestroyed || !editor.isEditable) return undefined;
+    const pageId = pagesRef.current[activeIdxRef.current]?.id;
+    const doc = editor.state.doc;
+    const position = editor.state.selection.to;
+    return {
+      label: diagramText('Trang ghi chú hiện tại', 'Current note page'),
+      async insert(file, title, signal) {
+        const assertCurrent = () => {
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (editor.isDestroyed || !editor.isEditable ||
+              pageId !== pagesRef.current[activeIdxRef.current]?.id || editor.state.doc !== doc) {
+            throw new Error(diagramText('Trang đã thay đổi. Mở thư viện từ trang đích rồi thử lại.', 'The page changed. Reopen the library from the target page and try again.'));
+          }
+        };
+        assertCurrent();
+        const inserted = await uploadAndInsertImage(file, editor, { signal, position, title, assertCurrent });
+        if (!inserted) throw new Error(diagramText('Chưa chèn được ảnh vào ghi chú.', 'Could not insert the image into the note.'));
+      }
+    };
+  }, [editor, uploadAndInsertImage]);
+
   useEffect(() => {
     if (!apolloCopilot) return;
     apolloCopilot.setContext({
       kind: 'note',
       label: `Note · Pg ${activePageIdx + 1}/${pages.length}`,
+      getDiagramTarget,
+      getDiagramSource: () => {
+        if (!editor || editor.isDestroyed) return '';
+        const { from, to, empty } = editor.state.selection;
+        return (empty ? editor.getText() : editor.state.doc.textBetween(from, to, '\n')).slice(0, 5000);
+      },
       getSnapshot: () => {
         const hasSelection = Boolean(editor && !editor.state.selection.empty);
         let selectedText = '';
@@ -986,7 +1257,7 @@ export function NoteEditorApp({
         return false;
       }
     });
-  }, [apolloCopilot, editor, slug, activePageIdx, pages.length]);
+  }, [apolloCopilot, editor, slug, activePageIdx, pages.length, getDiagramTarget]);
 
   const currentHeadingVal = editor?.isActive('docTitle')
     ? 'title'
@@ -1159,6 +1430,138 @@ export function NoteEditorApp({
     else ch.setParagraph().run();
   };
 
+  useEffect(() => {
+    if (!exportMenuOpen) return undefined;
+    const onDocClick = (e) => {
+      if (exportWrapRef.current && !exportWrapRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [exportMenuOpen]);
+
+  const flushLatestPagesForExport = useCallback(() => {
+    const ed = editorRef.current;
+    const curIdx = activeIdxRef.current;
+    let list = pagesRef.current;
+    if (ed && list[curIdx]) {
+      const json = sanitizeNoteDoc(ed.getJSON());
+      list = list.map((p, i) => (i === curIdx ? { ...p, content: json } : p));
+      pagesRef.current = list;
+      setPages(list);
+    }
+    return list;
+  }, []);
+
+  const handleExportPdf = useCallback(async () => {
+    if (exportBusy) return;
+    setExportMenuOpen(false);
+    setExportBusy('pdf');
+    setExportLabel(getLang() === 'vi' ? 'Đang xuất PDF...' : 'Exporting PDF...');
+    try {
+      const currentPages = flushLatestPagesForExport();
+      const fontCss = (STUDIO_FONTS[docFontRef.current] || STUDIO_FONTS.inter).css;
+      await exportNoteToPdf({
+        title: titleRef.current || slug,
+        pages: currentPages,
+        fontFamilyCss: fontCss,
+        extensions
+      });
+    } catch (err) {
+      window.alert(err?.message || (getLang() === 'vi' ? 'Không xuất được PDF.' : 'PDF export failed.'));
+    } finally {
+      setExportBusy('');
+      setExportLabel('');
+    }
+  }, [exportBusy, extensions, flushLatestPagesForExport, slug]);
+
+  const handleExportPngBatch = useCallback(async () => {
+    if (exportBusy) return;
+    setExportMenuOpen(false);
+    setExportBusy('png');
+    setExportLabel(getLang() === 'vi' ? 'Đang xuất PNG...' : 'Exporting PNG...');
+    try {
+      const currentPages = flushLatestPagesForExport();
+      const fontCss = (STUDIO_FONTS[docFontRef.current] || STUDIO_FONTS.inter).css;
+      await exportNoteToPngBatch({
+        title: titleRef.current || slug,
+        pages: currentPages,
+        fontFamilyCss: fontCss,
+        extensions,
+        onProgress: (cur, total) => {
+          setExportLabel(`PNG ${cur}/${total}...`);
+        }
+      });
+    } catch (err) {
+      window.alert(err?.message || (getLang() === 'vi' ? 'Không xuất được PNG.' : 'PNG export failed.'));
+    } finally {
+      setExportBusy('');
+      setExportLabel('');
+    }
+  }, [exportBusy, extensions, flushLatestPagesForExport, slug]);
+
+  const handleImportDocxFile = useCallback(
+    async (e) => {
+      const file = e.target?.files?.[0];
+      if (e.target) e.target.value = '';
+      if (!file || exportBusy) return;
+      setExportMenuOpen(false);
+
+      const isViLang = getLang() === 'vi';
+      const hasExisting =
+        pagesRef.current.length > 1 ||
+        String(editorRef.current?.getText?.() || '').trim().length > 20;
+      if (
+        hasExisting &&
+        !window.confirm(
+          isViLang
+            ? `Nhập nội dung từ "${file.name}" sẽ thay thế các trang hiện tại của ghi chú này. Tiếp tục?`
+            : `Importing "${file.name}" will replace the current pages of this note. Continue?`
+        )
+      ) {
+        return;
+      }
+
+      setExportBusy('docx');
+      setExportLabel(isViLang ? 'Đang đọc .docx...' : 'Importing .docx...');
+      try {
+        const imported = await parseDocxFileToNotePages(file);
+        const importedPages = imported.pages.map((p) => ({
+          ...p,
+          content: sanitizeNoteDoc(p.content)
+        }));
+        const nextTitle =
+          !titleRef.current.trim() || /^(untitled|new note|ghi chú mới)$/i.test(titleRef.current.trim())
+            ? imported.title
+            : titleRef.current;
+
+        clearTimeout(saveTimerRef.current);
+        pagesRef.current = importedPages;
+        setPages(importedPages);
+        activeIdxRef.current = 0;
+        setActivePageIdx(0);
+        if (nextTitle !== titleRef.current) {
+          titleRef.current = nextTitle;
+          setTitle(nextTitle);
+        }
+        if (editorRef.current && importedPages[0]) {
+          pageUndoStackRef.current = [];
+          loadPageIntoEditor(editorRef.current, importedPages[0].content, 'start');
+        }
+        await persistNote(importedPages, nextTitle, docFontRef.current);
+      } catch (err) {
+        window.alert(
+          err?.message || (isViLang ? 'Không thể đọc file .docx này.' : 'Cannot import .docx file.')
+        );
+      } finally {
+        setExportBusy('');
+        setExportLabel('');
+      }
+    },
+    [exportBusy, persistNote]
+  );
+
   const stepFontSize = (delta) => {
     if (!editor) return;
     const curNum = parseInt(currentFontSize, 10) || 15;
@@ -1273,6 +1676,51 @@ export function NoteEditorApp({
             <span className="apollo-lbl-full">{t('apolloFull')}</span>
             <span className="apollo-lbl-mid">{t('apolloShort')}</span>
           </button>
+          <div className="note-export-wrap" ref={exportWrapRef}>
+            <button
+              type="button"
+              className={`note-export-btn ${exportMenuOpen ? 'is-open' : ''}`}
+              disabled={Boolean(exportBusy)}
+              onClick={() => setExportMenuOpen((v) => !v)}
+              title={getLang() === 'vi' ? 'Xuất PDF / PNG hoặc mở file .docx' : 'Export PDF / PNG or Import .docx'}
+            >
+              {NOTE_SVG.exportDoc}
+              <span>{exportBusy ? exportLabel : getLang() === 'vi' ? 'Xuất / Mở' : 'Export'}</span>
+              {NOTE_SVG.chevronDown}
+            </button>
+            {exportMenuOpen ? (
+              <div className="note-export-menu" role="menu">
+                <button type="button" className="note-export-item" role="menuitem" onClick={handleExportPdf}>
+                  <strong>{getLang() === 'vi' ? 'Xuất PDF (Chuẩn in nền trắng)' : 'Export PDF (Paper Light A4)'}</strong>
+                  <small>{getLang() === 'vi' ? 'Giữ nguyên bố cục A4, font chữ, bảng & hình ảnh' : 'Vector A4 layout ready to print & share'}</small>
+                </button>
+                <button type="button" className="note-export-item" role="menuitem" onClick={handleExportPngBatch}>
+                  <strong>{getLang() === 'vi' ? 'Xuất ảnh PNG (Batch theo từng trang)' : 'Export PNG Batch (Page 1 - Title)'}</strong>
+                  <small>{pages.length > 1 ? (getLang() === 'vi' ? `Đóng gói ZIP ${pages.length} trang độ nét cao` : `ZIP bundle of ${pages.length} HD PNG pages`) : (getLang() === 'vi' ? 'Tải ảnh PNG độ nét cao 2x' : 'High-res 2x PNG page image')}</small>
+                </button>
+                <div className="note-export-sep" />
+                <button
+                  type="button"
+                  className="note-export-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    docxInputRef.current?.click();
+                  }}
+                >
+                  <strong>{getLang() === 'vi' ? 'Mở file Word (.docx) để sửa' : 'Import .docx to Edit'}</strong>
+                  <small>{getLang() === 'vi' ? 'Giữ tiêu đề, in đậm/nghiêng, bảng & ảnh nhúng' : 'Preserves headings, marks, lists, tables & images'}</small>
+                </button>
+              </div>
+            ) : null}
+            <input
+              ref={docxInputRef}
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              hidden
+              onChange={handleImportDocxFile}
+            />
+          </div>
           <button type="button" className="note-present-cta" onClick={enterPresentMode}>
             {NOTE_SVG.present}
             <span>{t('notePresentMode')}</span>
@@ -1588,6 +2036,13 @@ export function NoteEditorApp({
               </button>
               <button
                 type="button"
+                className="note-tb-btn note-diagram-library-btn"
+                onClick={() => openDiagramLibrary({ target: getDiagramTarget(), pick: true })}
+              >
+                {diagramText('Chèn từ thư viện', 'Insert from library')}
+              </button>
+              <button
+                type="button"
                 className="note-tb-btn"
                 onClick={promptInsertMath}
                 title={t('noteInsertFormula')}
@@ -1600,8 +2055,11 @@ export function NoteEditorApp({
               <button
                 type="button"
                 className="note-tb-btn"
-                disabled={!editor?.can().undo()}
-                onClick={() => editor?.chain().focus().undo().run()}
+                disabled={!editor?.can().undo() && pageUndoStackRef.current.length === 0}
+                onClick={() => {
+                  if (editor?.can().undo()) editor.chain().focus().undo().run();
+                  else undoLastPageOperation();
+                }}
                 title="Undo (Ctrl+Z)"
               >
                 {NOTE_SVG.undo}
@@ -2060,12 +2518,12 @@ export function NoteEditorApp({
                     type="button"
                     className="note-callout-chip is-tip"
                     onClick={() => editor?.chain().focus().setCallout('tip').run()}
-                    onMouseEnter={(e) => showRailTip('Callout: Study Tip', e)}
+                    onMouseEnter={(e) => showRailTip('Callout: IELTS Tip', e)}
                     onMouseLeave={hideRailTip}
-                    title="Callout: Study Tip"
+                    title="Callout: IELTS Tip"
                   >
                     <span className="note-callout-dot" />
-                    <span className="note-ins-lbl">Study Tip</span>
+                    <span className="note-ins-lbl">IELTS Tip</span>
                   </button>
                   <button
                     type="button"

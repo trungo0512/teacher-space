@@ -152,7 +152,7 @@ function exitBlockBelow(state, dispatch, ancestorDepth) {
   return true;
 }
 
-// Callout box for Study Tips, Vocabulary, Grammar Rules, or Warnings
+// Callout box for IELTS Tips, Vocabulary, Grammar Rules, or Warnings
 export const CalloutBlock = Node.create({
   name: 'callout',
   group: 'block',

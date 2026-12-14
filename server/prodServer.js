@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveSafeChildPath, safeDecode, sendJsonError } from './securityGuard.js';
+import { ensureOllamaRunning } from './ollamaAutoStart.js';
 import { createStudioPlugins, injectSessionTokenHtml } from './studioPlugins.js';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -180,4 +181,5 @@ server.on('error', (err) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Teacher Space ready at http://localhost:${PORT}`);
+  ensureOllamaRunning().catch(() => {});
 });

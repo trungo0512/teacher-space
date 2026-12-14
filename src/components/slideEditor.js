@@ -1,7 +1,8 @@
 import { escapeHtml, stripMarkup } from '../lib/markdown.js';
 import { registerRuntimeDeckImage, resolveDeckImage } from '../lib/decks.js';
-import { onLangChange, t } from '../lib/i18n.js';
+import { getLang, onLangChange, t } from '../lib/i18n.js';
 import { createCanvasEditor, createDefaultCanvasElement } from './canvasEditor.js';
+import { diagramText, openDiagramLibrary } from './diagramLibrary.js';
 
 const CONTENT_TEMPLATES = [
   {
@@ -543,10 +544,12 @@ export function createSlideEditor({
     return true;
   }
 
-  function insertSlideAt(insertIdx, templateType = 'editorial') {
+  function insertSlideAt(insertIdx, templateType = 'editorial', preparedSlide = null) {
     const safeIdx = Math.max(0, Math.min(deck.slides.length, insertIdx));
     let newSlide = null;
-    if (templateType === 'canvas') {
+    if (preparedSlide) {
+      newSlide = preparedSlide;
+    } else if (templateType === 'canvas') {
       newSlide = createBlankCanvasSlide();
     } else {
       const tpl =
@@ -653,7 +656,7 @@ export function createSlideEditor({
           deckData: {
             title: deck.title,
             subtitle: deck.subtitle || '',
-            defaultTheme: deck.defaultTheme || 'lucky-charm',
+            defaultTheme: deck.defaultTheme || 'du-kich',
             defaultGrid: deck.defaultGrid !== false,
             slides: deck.slides
           }
@@ -684,7 +687,7 @@ export function createSlideEditor({
 
   const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-  async function uploadImageFile(file, onUploaded) {
+  async function uploadImageFile(file, onUploaded, signal) {
     if (!file) return;
     if (!ALLOWED_IMAGE_MIME.has(String(file.type || '').toLowerCase())) {
       showToast('PNG, JPG, WEBP only.');
@@ -699,19 +702,71 @@ export function createSlideEditor({
           'X-Deck-Reldir': encodeURIComponent(deck.relDir || deck.slug),
           'X-Image-Filename': encodeURIComponent(file.name || 'image.png')
         },
-        body: file
+        body: file,
+        signal
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.ok || !data.filename) {
-        window.alert(data.error || 'Upload failed.');
-        return;
+        if (!signal) window.alert(data.error || 'Upload failed.');
+        return false;
       }
       registerRuntimeDeckImage(deck.slug, data.filename, data.url);
       onUploaded(data.filename, data.url);
       showToast(`+ ${data.filename}`);
+      return true;
     } catch {
-      window.alert(t('serverError'));
+      if (!signal) window.alert(t('serverError'));
+      return false;
     }
+  }
+
+  function getDiagramTarget() {
+    const current = () => deck.slides[getCurrentIndex() - 1];
+    const slide = current();
+    if (!slide) return undefined;
+    const imageKey = slide.type === 'split' && !slide.image ? 'image'
+      : slide.type === 'editorial' && !slide.sideImage ? 'sideImage' : '';
+    const append = slide.type !== 'canvas' && !imageKey;
+    const destination = append
+      ? diagramText('Slide mới sau slide hiện tại', 'New slide after the current slide')
+      : diagramText('Slide hiện tại', 'Current slide');
+    return {
+      label: destination,
+      async insert(file, title, signal) {
+        const assertCurrent = () => {
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (!hostEl.isConnected || current() !== slide || (imageKey && slide[imageKey])) {
+            throw new Error(diagramText('Slide đã thay đổi. Mở thư viện từ slide đích rồi thử lại.', 'The slide changed. Reopen the library from the target slide and try again.'));
+          }
+        };
+        assertCurrent();
+        let filename;
+        if (!await uploadImageFile(file, (name) => { filename = name; }, signal)) {
+          throw new Error(diagramText('Chưa chèn được ảnh vào slide.', 'Could not insert the image into the slide.'));
+        }
+        assertCurrent();
+        const imageProps = { image: filename, imageFit: 'contain', bg: 'transparent', border: false };
+        if (append) {
+          const next = createBlankCanvasSlide();
+          next.title = title;
+          next.elements = [{
+            ...createDefaultCanvasElement('image'), ...imageProps, x: 5, y: 3, w: 90, h: 94
+          }];
+          insertSlideAt(getCurrentIndex(), 'canvas', next);
+        } else if (imageKey) {
+          slide[imageKey] = filename;
+          if (imageKey === 'sideImage') slide.sideImageAlt = title;
+          if (imageKey === 'image') {
+            slide.imageTitle = title;
+            slide.imageFit = 'contain';
+          }
+          recordMutation();
+          renderInspectorBody();
+        } else {
+          addCanvasElement('image', null, { ...imageProps, w: 52, h: 72, x: 24, y: 14 });
+        }
+      }
+    };
   }
 
   function applyExternalDeckData(freshData) {
@@ -768,32 +823,20 @@ export function createSlideEditor({
     const end = el.selectionEnd ?? val.length;
     const selected = val.slice(start, end);
 
-    let replacement = '';
-    let selOffsetStart = 0;
-    let selOffsetEnd = 0;
-
-    if (kind === 'bold') {
-      const inner = selected || 'bold';
-      replacement = `**${inner}**`;
-      selOffsetStart = 2;
-      selOffsetEnd = 2 + inner.length;
-    } else if (kind === 'italic') {
-      const inner = selected || 'accent';
-      replacement = `*${inner}*`;
-      selOffsetStart = 1;
-      selOffsetEnd = 1 + inner.length;
-    } else if (kind === 'highlight') {
-      const inner = selected || 'highlight';
-      replacement = `==${inner}==`;
-      selOffsetStart = 2;
-      selOffsetEnd = 2 + inner.length;
-    } else {
-      return;
-    }
-
-    el.value = val.slice(0, start) + replacement + val.slice(end);
+    const formats = {
+      bold: ['**', 'bold'],
+      italic: ['*', 'accent'],
+      highlight: ['==', 'highlight'],
+      underline: ['__', 'underline'],
+      strike: ['~~', 'strikethrough']
+    };
+    const format = formats[kind];
+    if (!format) return;
+    const [mark, placeholder] = format;
+    const inner = selected || placeholder;
+    el.value = val.slice(0, start) + mark + inner + mark + val.slice(end);
     el.focus();
-    el.setSelectionRange(start + selOffsetStart, start + selOffsetEnd);
+    el.setSelectionRange(start + mark.length, start + mark.length + inner.length);
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
@@ -2672,13 +2715,19 @@ export function createSlideEditor({
         <div class="fe-seg-pill fe-fmt-pill">
           <button type="button" class="fe-seg-opt" data-fe-fmt="bold" title="**text**"><strong>B</strong></button>
           <button type="button" class="fe-seg-opt" data-fe-fmt="italic" title="*text*"><em>I</em></button>
+          <button type="button" class="fe-seg-opt" data-fe-fmt="underline" title="__text__" aria-label="${getLang() === 'vi' ? 'Gạch chân' : 'Underline'}"><u>U</u></button>
+          <button type="button" class="fe-seg-opt" data-fe-fmt="strike" title="~~text~~" aria-label="${getLang() === 'vi' ? 'Gạch ngang' : 'Strikethrough'}"><s>S</s></button>
           <button type="button" class="fe-seg-opt" data-fe-fmt="highlight" title="==text==">HL</button>
         </div>
       </div>
 
       <div class="fe-inspector-body" data-fe-inspector-body></div>
+      <button type="button" class="fe-mini-btn" data-fe-diagram-library>${diagramText('Chèn từ thư viện', 'Insert from library')}</button>
     `;
 
+    bodySlot.querySelector('[data-fe-diagram-library]').addEventListener('click', () => {
+      openDiagramLibrary({ target: getDiagramTarget(), pick: true });
+    });
     bodySlot.querySelector('[data-fe-action="move-prev"]')?.addEventListener('click', () => {
       const idx = getCurrentIndex() - 1;
       moveSlide(idx, idx - 1);
@@ -3041,6 +3090,7 @@ export function createSlideEditor({
   }
 
   return {
+    getDiagramTarget,
     isOpen: () => isOpen,
     isDirty: () => isDirty,
     setOpen,

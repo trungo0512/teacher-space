@@ -1,4 +1,5 @@
 import { escapeHtml } from '../lib/markdown.js';
+import { renderSlideSyntaxGuide } from './slideSyntaxGuide.js';
 import { getCustomRootFolders, getPublicDecks, getRootFolderMeta, getSubfolders } from '../lib/decks.js';
 import { getAllCourseBooks, fetchAllCourseBooks } from '../lib/books.js';
 import { getAllBoards, fetchAllBoards, formatBoardDate } from '../lib/boards.js';
@@ -34,13 +35,19 @@ import {
 } from '../lib/notifications.js';
 import { getAllQuizzes, getQuizSubfolders, fetchAllQuizzes, formatQuizDate } from '../lib/quizzes.js';
 import { VISUAL_RATIOS, getAllVisuals, fetchAllVisuals, formatVisualDate } from '../lib/visuals.js';
+import { diagramText, mountDiagramLibrary } from './diagramLibrary.js';
 import { getLang, onLangChange, renderLangToggleButton, t, toggleLang } from '../lib/i18n.js';
 import { THEMES, applyGrid, applyTheme, getLogoForTheme, getSavedGrid, getSavedTheme, getThemeInfo } from '../lib/themes.js';
 import { createDashboardWidgets } from './dashboardWidgets.js';
+import { mountApolloStage } from './apolloStage.js';
+import { applyCustomAccent, createApolloSettingsHub } from './apolloSettingsHub.js';
+import { getApolloSettings } from '../lib/apolloAgentClient.js';
+import { mountMailWorkspace } from './mailWorkspace.js';
 
 const ITEMS_PER_PAGE = 8; // 4 columns x 2 rows (4x2)
 const PINNED_STORAGE_KEY = 'dk-studio-pinned-folders';
 const LAUNCHER_VIEW_STORAGE_KEY = 'dk-studio-launcher-view-v1';
+const LEFT_COLLAPSE_STORAGE_KEY = 'dk-left-sidebar-collapsed-v1';
 const DEFAULT_PINNED_IDS = ['lesson-decks', 'test-decks', 'course-books', 'notes-boards'];
 
 const FOLDER_ICONS = [
@@ -137,7 +144,10 @@ const DASH_SVG = {
   quizzes: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.2"/><path d="M5 6.2 6.2 7.4 8.3 5.2M9.5 6.3h1.8M5 10.3 6.2 11.5 8.3 9.3M9.5 10.4h1.8"/></svg>',
   pin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 2.8h5.6l-.8 4.2 2 2.2H4l2-2.2-.8-4.2Z"/><path d="M8 9.2v4.3"/></svg>',
   calendar: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3.2" width="11.6" height="10.4" rx="1.8"/><path d="M5.2 2v2.4M10.8 2v2.4M2.2 6.6h11.6"/></svg>',
-  apollo: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2.2 10.6 6.8 15.2 8.4l-4.6 1.6L9 14.6l-1.6-4.6L2.8 8.4l4.6-1.6L9 2.2Z"/><circle cx="14.2" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>'
+  mail: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.2" width="12" height="9.6" rx="1.8"/><path d="m2.6 4.4 5.4 4.1 5.4-4.1"/></svg>',
+  apollo: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2.2 10.6 6.8 15.2 8.4l-4.6 1.6L9 14.6l-1.6-4.6L2.8 8.4l4.6-1.6L9 2.2Z"/><circle cx="14.2" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>',
+  sidebarToggle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.6"/><path d="M6 2.6v10.8"/></svg>',
+  settings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.3M8 12.8v1.3M3.7 3.7l.9.9M11.4 11.4l.9.9M1.9 8h1.3M12.8 8h1.3M3.7 12.3l.9-.9M11.4 4.6l.9-.9"/></svg>'
 };
 
 function getStableToneIndex(str) {
@@ -165,13 +175,20 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
 
   const savedView = !initialFolder ? loadSavedLauncherView() : null;
 
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
   let openFolder = initialFolder
     ? initialFolder === 'whiteboards' || initialFolder === 'notes'
       ? 'notes-boards'
       : initialFolder
-    : savedView?.openFolder || null; // null = All tab
+    : null; // null = AI-First Main Stage
+  let leftSidebarCollapsed = (() => {
+    try {
+      return localStorage.getItem(LEFT_COLLAPSE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })();
   let openSubfolder = !initialFolder && savedView?.openSubfolder ? savedView.openSubfolder : null;
   let expandedTreeId = !initialFolder && savedView?.expandedTreeId ? savedView.expandedTreeId : null;
   let searchQuery = '';
@@ -191,6 +208,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   };
   const inlineCalendarState = { viewDate: null, selectedDate: '' };
   let unmountInlineCalendar = null;
+  let unmountApolloStage = null;
   let searchPage = 1;
   let mobileSidebarOpen = false;
 
@@ -358,6 +376,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
 
   function saveLauncherView() {
     try {
+      sessionStorage.setItem('dk_active_launcher_folder_v1', openFolder || '');
       localStorage.setItem(
         LAUNCHER_VIEW_STORAGE_KEY,
         JSON.stringify({
@@ -526,13 +545,24 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       items: visualItems,
       subfolders: []
     },
+    {
+      id: 'teaching-library',
+      num: 'Media',
+      title: diagramText('Thư viện học liệu', 'Teaching Library'),
+      sub: diagramText('Sơ đồ', 'Diagrams'),
+      icon: 'folder',
+      isToolFolder: true,
+      unit: '',
+      items: [],
+      subfolders: []
+    },
     ...customFolders
   ];
 
   syncQuizzesFolder(getAllQuizzes(), getQuizSubfolders(), { validateSubfolder: false });
 
   // Validate restored/initial view target against FOLDERS
-  if (openFolder && openFolder !== 'calendar' && !FOLDERS.some((f) => f.id === openFolder)) {
+  if (openFolder && openFolder !== 'calendar' && openFolder !== 'dashboard' && !FOLDERS.some((f) => f.id === openFolder)) {
     openFolder = null;
     openSubfolder = null;
     expandedTreeId = null;
@@ -591,6 +621,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   }
 
   function resolveToolFolderDisplay(folder) {
+    if (folder.id === 'teaching-library') {
+      return { title: diagramText('Thư viện học liệu', 'Teaching Library'), sub: diagramText('Sơ đồ', 'Diagrams'), unit: '' };
+    }
     if (folder.id === 'course-books') {
       const meta = getRootFolderMeta('course-books');
       return {
@@ -1045,9 +1078,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
             <button
               type="button"
               role="tab"
-              class="dash-nb-tab ${!openFolder && !q ? 'is-active' : ''}"
-              data-nb-tab=""
-              aria-selected="${!openFolder && !q}"
+              class="dash-nb-tab ${(openFolder === 'dashboard' || !openFolder) && !q ? 'is-active' : ''}"
+              data-nb-tab="dashboard"
+              aria-selected="${(openFolder === 'dashboard' || !openFolder) && !q}"
               title="${escapeHtml(t('dashFilterAll'))}"
               style="--tab-z: ${FOLDERS.length + 6};"
             >
@@ -1450,6 +1483,12 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         <span class="dash-bc-sep">›</span>
         <span class="dash-bc-cur">${escapeHtml(t('calNavTitle'))}</span>
       `;
+    } else if (openFolder === 'mail') {
+      bcEl.innerHTML = `
+        <button type="button" class="dash-bc-link" data-bc-home>${escapeHtml(t('dashBreadcrumbRoot'))}</button>
+        <span class="dash-bc-sep">›</span>
+        <span class="dash-bc-cur">Mail</span>
+      `;
     } else if (!activeFolderObj) {
       bcEl.innerHTML = `
         <span class="dash-bc-link">${escapeHtml(t('dashBreadcrumbRoot'))}</span>
@@ -1472,7 +1511,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     }
 
     bcEl.querySelector('[data-bc-home]')?.addEventListener('click', () => {
-      openFolder = null;
+      openFolder = 'dashboard';
       openSubfolder = null;
       searchQuery = '';
       const inp = rootEl.querySelector('#dash-search-input');
@@ -1498,9 +1537,17 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     if (homeBtn) {
       homeBtn.classList.toggle('is-active', !openFolder && !searchQuery.trim());
     }
+    const dashBtn = rootEl.querySelector('[data-nav-dashboard]');
+    if (dashBtn) {
+      dashBtn.classList.toggle('is-active', openFolder === 'dashboard' && !searchQuery.trim());
+    }
     const calBtn = rootEl.querySelector('[data-nav-calendar]');
     if (calBtn) {
       calBtn.classList.toggle('is-active', openFolder === 'calendar' && !searchQuery.trim());
+    }
+    const mailBtn = rootEl.querySelector('[data-nav-mail]');
+    if (mailBtn) {
+      mailBtn.classList.toggle('is-active', openFolder === 'mail' && !searchQuery.trim());
     }
     const quizNavBtn = rootEl.querySelector('[data-nav-quizzes]');
     if (quizNavBtn) {
@@ -1543,15 +1590,86 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     if (subEl) subEl.textContent = t('dashWorkspaceSub', { n: totalAll });
   }
 
+  const settingsHub = createApolloSettingsHub({
+    onSettingsChanged(saved) {
+      if (unmounted) return;
+      if (saved?.appearance?.theme) {
+        activeTheme = applyTheme(saved.appearance.theme);
+      }
+      if (typeof saved?.appearance?.showGrid === 'boolean') {
+        gridOn = saved.appearance.showGrid;
+        document.documentElement.setAttribute('data-grid', gridOn ? 'on' : 'off');
+      }
+      if (saved?.appearance && 'accentColor' in saved.appearance) {
+        applyCustomAccent(saved.appearance.accentColor || '');
+      }
+      render();
+    },
+    onRestoreSession(sessionId) {
+      if (unmounted) return;
+      openFolder = null;
+      openSubfolder = null;
+      searchQuery = '';
+      syncSidebarTreeClasses();
+      renderWorkspace();
+      window.dispatchEvent(new CustomEvent('dk-apollo-restore-session', { detail: { sessionId } }));
+    }
+  });
+
   function renderWorkspace() {
     const wsEl = rootEl.querySelector('#dash-workspace');
     if (!wsEl) return;
+    try {
+      sessionStorage.setItem('dk_active_launcher_folder_v1', openFolder || '');
+    } catch {}
     if (typeof unmountInlineCalendar === 'function') {
       unmountInlineCalendar();
       unmountInlineCalendar = null;
     }
+    if (typeof unmountApolloStage === 'function') {
+      unmountApolloStage();
+      unmountApolloStage = null;
+    }
     renderBreadcrumb();
-    wsEl.innerHTML = widgetsCtrl.renderSection() + renderUnifiedLibrary() + renderSectionDShortcuts();
+    if (!openFolder && !searchQuery.trim()) {
+      wsEl.classList.add('is-apollo-stage');
+      wsEl.replaceChildren();
+      unmountApolloStage = mountApolloStage(wsEl, {
+        onOpenDeck,
+        onOpenNote,
+        onOpenQuiz,
+        onOpenClasses,
+        onOpenSettingsHub: (tab) => settingsHub.open(tab),
+        onOpenDashboard: (targetFolder = 'dashboard') => jumpToFolder(targetFolder || 'dashboard')
+      });
+      return;
+    }
+    wsEl.classList.remove('is-apollo-stage');
+    if (openFolder === 'mail') {
+      wsEl.classList.add('is-mail-stage');
+      wsEl.replaceChildren();
+      unmountInlineCalendar = mountMailWorkspace(wsEl, {
+        onOpenMailSettings: (opts) => settingsHub.open('mail', opts),
+        onAskApollo: (promptText) => {
+          openFolder = null;
+          openSubfolder = null;
+          searchQuery = '';
+          syncSidebarTreeClasses();
+          renderWorkspace();
+          window.dispatchEvent(new CustomEvent('dk-apollo-prefill', { detail: { prompt: promptText, send: true } }));
+        }
+      });
+      return;
+    }
+    wsEl.classList.remove('is-mail-stage');
+    if (openFolder === 'teaching-library') {
+      wsEl.replaceChildren();
+      const section = document.createElement('section');
+      wsEl.append(section);
+      unmountInlineCalendar = mountDiagramLibrary(section, searchQuery);
+      return;
+    }
+    wsEl.innerHTML = widgetsCtrl.renderSection() + renderUnifiedLibrary() + renderSectionDShortcuts() + renderSlideSyntaxGuide();
     bindWorkspaceEvents();
   }
 
@@ -2255,6 +2373,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   function bindWorkspaceEvents() {
     const wsEl = rootEl.querySelector('#dash-workspace');
     if (!wsEl) return;
+    try {
+      sessionStorage.setItem('dk_active_launcher_folder_v1', openFolder || '');
+    } catch {}
 
     widgetsCtrl.bind(wsEl);
 
@@ -3198,7 +3319,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
             <button type="button" class="dash-tree-main-btn" data-tree-folder="${escapeHtml(folder.id)}">
               <span class="dash-tree-ico is-tone-${tone}">${getFolderIconSvg(folder)}</span>
               <span class="dash-tree-label">${escapeHtml(disp.title)}</span>
-              <span class="dash-tree-count" data-tree-count="${escapeHtml(folder.id)}">${count}</span>
+              ${folder.id === 'teaching-library' ? '' : `<span class="dash-tree-count" data-tree-count="${escapeHtml(folder.id)}">${count}</span>`}
             </button>
             <button type="button" class="dash-tree-pin ${isPin ? 'is-pinned' : ''}" data-pin-folder="${escapeHtml(folder.id)}" title="${escapeHtml(isPin ? t('dashUnpinTitle') : t('dashPinTitle'))}">
               ${DASH_SVG.pin}
@@ -3237,7 +3358,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     };
 
     rootEl.innerHTML = `
-      <div class="dash-shell ${mobileSidebarOpen ? 'is-sidebar-open' : ''}">
+      <div class="dash-shell ${mobileSidebarOpen ? 'is-sidebar-open' : ''} ${leftSidebarCollapsed ? 'is-left-collapsed' : ''}">
         <aside class="dash-sidebar" aria-label="Workspace Navigation">
           <div class="dash-brand-head">
             <img class="dash-brand-logo" src="${logoUrl}" alt="Teacher Space">
@@ -3246,6 +3367,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
               <span class="dash-brand-sub">${escapeHtml(t('dashWorkspaceSub', { n: totalAll }))}</span>
             </div>
             ${renderAlertsToggleButton({ id: 'launcher-alerts-btn', lang: getLang() })}
+            <button type="button" class="dash-collapse-left-btn" data-action="toggle-left-collapse" title="${escapeHtml(getLang() === 'vi' ? 'Thu gọn thanh bên' : 'Collapse sidebar')}" aria-label="Collapse sidebar">
+              ${DASH_SVG.sidebarToggle}
+            </button>
           </div>
 
           <div class="dash-search-wrap">
@@ -3263,12 +3387,20 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
 
           <nav class="dash-quick-nav" aria-label="Quick Links">
             <button type="button" class="dash-nav-btn ${!openFolder && !searchQuery.trim() ? 'is-active' : ''}" data-nav-home>
+              <span class="dash-nav-ico">${DASH_SVG.apollo}</span>
+              <span>Apollo AI</span>
+            </button>
+            <button type="button" class="dash-nav-btn ${openFolder === 'dashboard' && !searchQuery.trim() ? 'is-active' : ''}" data-nav-dashboard>
               <span class="dash-nav-ico">${DASH_SVG.home}</span>
-              <span>${escapeHtml(t('dashHome'))}</span>
+              <span>Dashboard</span>
             </button>
             <button type="button" class="dash-nav-btn ${openFolder === 'calendar' && !searchQuery.trim() ? 'is-active' : ''}" data-nav-calendar>
               <span class="dash-nav-ico">${DASH_SVG.calendar}</span>
               <span>${escapeHtml(t('calNavTitle'))}</span>
+            </button>
+            <button type="button" class="dash-nav-btn ${openFolder === 'mail' && !searchQuery.trim() ? 'is-active' : ''}" data-nav-mail>
+              <span class="dash-nav-ico">${DASH_SVG.mail}</span>
+              <span>Mail</span>
             </button>
             <button type="button" class="dash-nav-btn" data-nav-classes>
               <span class="dash-nav-ico">${DASH_SVG.classes}</span>
@@ -3318,34 +3450,14 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
           </div>
 
           <div class="dash-sidebar-foot">
-            <div class="dash-sidebar-prefs" aria-label="Appearance & Language">
-              <div class="theme-swatch-row dash-sidebar-swatches" role="group" aria-label="Palette">
-                ${THEMES.slice(0, 5).map(
-                  (tItem) => `
-                  <button
-                    type="button"
-                    class="theme-swatch-btn ${activeTheme === tItem.id ? 'is-active' : ''}"
-                    data-theme="${tItem.id}"
-                    style="--sw-accent: ${tItem.accent}; --sw-paper: ${tItem.paper};"
-                    title="${escapeHtml(tItem.label)}"
-                    aria-label="${escapeHtml(tItem.label)}"
-                  ></button>`
-                ).join('')}
-              </div>
-              ${renderLangToggleButton({ compact: true, id: 'launcher-lang-btn' })}
-            </div>
             <button
               type="button"
-              class="dash-nav-btn dash-apollo-btn apollo-trigger-btn"
-              data-action="toggle-apollo"
-              title="${escapeHtml(t('apolloTitle'))}"
-              aria-label="${escapeHtml(t('apolloFull'))}"
-              aria-expanded="${apolloCopilot?.isOpen?.() ? 'true' : 'false'}"
+              class="dash-nav-btn"
+              data-action="open-settings-hub"
+              title="${escapeHtml(getLang() === 'vi' ? 'Cài đặt AI, màu sắc, bộ nhớ, archive & logs' : 'Settings, appearance, memory, archive & logs')}"
             >
-              <span class="dash-nav-ico">${DASH_SVG.apollo}</span>
-              <span class="apollo-lbl-full">${escapeHtml(t('apolloFull'))}</span>
-              <span class="apollo-lbl-mid">${escapeHtml(t('apolloShort'))}</span>
-              <span class="apollo-trigger-dot" aria-hidden="true"></span>
+              <span class="dash-nav-ico">${DASH_SVG.settings}</span>
+              <span>${escapeHtml(getLang() === 'vi' ? 'Cài đặt (Settings)' : 'Settings')}</span>
             </button>
           </div>
         </aside>
@@ -3353,6 +3465,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         <div class="dash-backdrop" data-action="close-mobile-sidebar"></div>
 
         <div class="dash-main-col">
+          <button type="button" class="dash-expand-left-fab" data-action="toggle-left-collapse" title="${escapeHtml(getLang() === 'vi' ? 'Mở thanh bên' : 'Expand sidebar')}" aria-label="Expand sidebar">
+            ${DASH_SVG.sidebarToggle}
+          </button>
           <button type="button" class="dash-menu-btn dash-mobile-menu-fab" data-action="toggle-mobile-sidebar" aria-label="Menu">☰</button>
           <main class="dash-workspace" id="dash-workspace"></main>
         </div>
@@ -3374,6 +3489,22 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       });
     });
 
+    rootEl.querySelectorAll('[data-action="toggle-left-collapse"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        leftSidebarCollapsed = !leftSidebarCollapsed;
+        rootEl.querySelector('.dash-shell')?.classList.toggle('is-left-collapsed', leftSidebarCollapsed);
+        try {
+          localStorage.setItem(LEFT_COLLAPSE_STORAGE_KEY, leftSidebarCollapsed ? '1' : '0');
+        } catch {}
+      });
+    });
+
+    rootEl.querySelector('[data-action="open-settings-hub"]')?.addEventListener('click', () => {
+      mobileSidebarOpen = false;
+      rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
+      settingsHub.open('ai');
+    });
+
     rootEl.querySelector('[data-action="toggle-mobile-sidebar"]')?.addEventListener('click', () => {
       mobileSidebarOpen = !mobileSidebarOpen;
       rootEl.querySelector('.dash-shell')?.classList.toggle('is-sidebar-open', mobileSidebarOpen);
@@ -3381,11 +3512,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     rootEl.querySelector('[data-action="close-mobile-sidebar"]')?.addEventListener('click', () => {
       mobileSidebarOpen = false;
       rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
-    });
-    rootEl.querySelector('[data-action="toggle-apollo"]')?.addEventListener('click', () => {
-      mobileSidebarOpen = false;
-      rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
-      apolloCopilot?.toggle();
     });
 
     rootEl.querySelector('[data-nav-home]')?.addEventListener('click', () => {
@@ -3401,10 +3527,22 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       renderWorkspace();
     });
 
+    rootEl.querySelector('[data-nav-dashboard]')?.addEventListener('click', () => {
+      mobileSidebarOpen = false;
+      rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
+      jumpToFolder('dashboard');
+    });
+
     rootEl.querySelector('[data-nav-calendar]')?.addEventListener('click', () => {
       mobileSidebarOpen = false;
       rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
       jumpToFolder('calendar');
+    });
+
+    rootEl.querySelector('[data-nav-mail]')?.addEventListener('click', () => {
+      mobileSidebarOpen = false;
+      rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
+      jumpToFolder('mail');
     });
 
     rootEl.querySelector('[data-nav-classes]')?.addEventListener('click', () => {
@@ -3722,12 +3860,27 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     if (!unmounted) render();
   });
 
+  getApolloSettings().then((saved) => {
+    if (unmounted || !saved?.appearance) return;
+    if (saved.appearance.theme) activeTheme = applyTheme(saved.appearance.theme);
+    if (typeof saved.appearance.showGrid === 'boolean') {
+      gridOn = saved.appearance.showGrid;
+      document.documentElement.setAttribute('data-grid', gridOn ? 'on' : 'off');
+    }
+    if (saved.appearance.accentColor) applyCustomAccent(saved.appearance.accentColor);
+  }).catch(() => {});
+
   return function unmountLauncher() {
     unmounted = true;
     if (typeof unmountInlineCalendar === 'function') {
       unmountInlineCalendar();
       unmountInlineCalendar = null;
     }
+    if (typeof unmountApolloStage === 'function') {
+      unmountApolloStage();
+      unmountApolloStage = null;
+    }
+    settingsHub.destroy();
     widgetsCtrl.unmount();
     window.removeEventListener('keydown', handleDashKeydown);
     window.removeEventListener('dk-todos-updated', handleTodosOrProjectsSync);

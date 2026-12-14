@@ -27,11 +27,11 @@ export const APOLLO_PROVIDERS = {
     id: 'ollama',
     label: 'Ollama (Local AI)',
     defaultModel: 'llama3.2',
-    defaultBaseUrl: 'http://localhost:11434/v1',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
     models: ['llama3.2', 'qwen2.5:14b', 'gemma3:12b', 'deepseek-r1:8b'],
     modelOptions: [
       { id: 'llama3.2', hint: 'Fast general local model' },
-      { id: 'qwen2.5:14b', hint: 'Strong multilingual & study helper' },
+      { id: 'qwen2.5:14b', hint: 'Strong multilingual & IELTS helper' },
       { id: 'gemma3:12b', hint: 'Google Gemma local weights' },
       { id: 'deepseek-r1:8b', hint: 'Step-by-step reasoning' }
     ],
@@ -40,13 +40,13 @@ export const APOLLO_PROVIDERS = {
     isLocal: true,
     supportsBaseUrl: true,
     keyPlaceholder: 'Not required for Ollama',
-    baseUrlPlaceholder: 'http://localhost:11434/v1'
+    baseUrlPlaceholder: 'http://127.0.0.1:11434/v1'
   },
   lmstudio: {
     id: 'lmstudio',
     label: 'LM Studio (Local AI)',
     defaultModel: 'local-model',
-    defaultBaseUrl: 'http://localhost:1234/v1',
+    defaultBaseUrl: 'http://127.0.0.1:1234/v1',
     models: ['local-model'],
     modelOptions: [
       { id: 'local-model', hint: 'Currently loaded LM Studio model' }
@@ -56,7 +56,7 @@ export const APOLLO_PROVIDERS = {
     isLocal: true,
     supportsBaseUrl: true,
     keyPlaceholder: 'Not required for LM Studio',
-    baseUrlPlaceholder: 'http://localhost:1234/v1'
+    baseUrlPlaceholder: 'http://127.0.0.1:1234/v1'
   },
   openai: {
     id: 'openai',

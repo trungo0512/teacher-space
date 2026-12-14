@@ -3,7 +3,7 @@ import logoDarkUrl from '../../assets/images/logo-dark.svg';
 
 export const THEMES = [
   {
-    id: 'lucky-charm',
+    id: 'du-kich',
     shortLabel: 'Lucky Charm',
     name: 'Lucky Charm',
     label: 'Lucky Charm (Light)',
@@ -68,14 +68,14 @@ export function getLogoForTheme(themeId) {
 const THEME_STORAGE_KEY = 'idk_slide_theme';
 const GRID_STORAGE_KEY = 'idk_slide_grid';
 
-export function getSavedTheme(fallback = 'lucky-charm') {
+export function getSavedTheme(fallback = 'du-kich') {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (saved && VALID_THEME_IDS.has(saved)) return saved;
   } catch {
     // ignore storage errors
   }
-  return VALID_THEME_IDS.has(fallback) ? fallback : 'lucky-charm';
+  return VALID_THEME_IDS.has(fallback) ? fallback : 'du-kich';
 }
 
 export function getSavedGrid() {
@@ -83,8 +83,8 @@ export function getSavedGrid() {
 }
 
 export function applyTheme(themeId) {
-  const safeId = VALID_THEME_IDS.has(themeId) ? themeId : 'lucky-charm';
-  if (safeId === 'lucky-charm') {
+  const safeId = VALID_THEME_IDS.has(themeId) ? themeId : 'du-kich';
+  if (safeId === 'du-kich') {
     document.documentElement.removeAttribute('data-palette');
   } else {
     document.documentElement.setAttribute('data-palette', safeId);

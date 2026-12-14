@@ -316,15 +316,18 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
           </button>
           <div class="dw-wxc-left-top">
             <button type="button" class="dw-wxc-scene-btn" data-dw-cycle-fx title="${escapeHtml(t('dwFxHint'))}">
-              ${renderAdaptiveWeatherIcon(sceneKind)}
               <span class="dw-wxc-cond">${escapeHtml(condLabel)}</span>
             </button>
           </div>
 
-          <div class="dw-wxc-temp">${w ? `${temp}°` : '--°'}</div>
-
-          <div class="dw-wxc-left-foot">
-            <span class="dw-wxc-city">Ho Chi Minh</span>
+          <div class="dw-wxc-left-body">
+            <div class="dw-wxc-meta-col">
+              <div class="dw-wxc-temp">${w ? `${temp}°` : '--°'}</div>
+              <span class="dw-wxc-city">Ho Chi Minh</span>
+            </div>
+            <button type="button" class="dw-wxc-hero-icon" data-dw-cycle-fx title="${escapeHtml(t('dwFxHint'))}" aria-label="${escapeHtml(condLabel)}">
+              ${renderAdaptiveWeatherIcon(sceneKind)}
+            </button>
           </div>
         </div>
 

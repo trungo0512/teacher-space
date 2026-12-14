@@ -11,7 +11,7 @@ import { mountCalendarView } from './calendarView.js';
 import './studyCalendar.css';
 
 export function mountStudyCalendar(rootEl, { onBackToLauncher, apolloCopilot = null } = {}) {
-  applyTheme(getSavedTheme('lucky-charm'));
+  applyTheme(getSavedTheme('du-kich'));
   applyGrid(getSavedGrid(true));
   document.body.className = 'paper-grid mode-calendar';
 

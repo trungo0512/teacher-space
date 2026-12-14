@@ -314,6 +314,35 @@ export function normalizeQuestion(raw, idx = 0) {
   return base;
 }
 
+function normalizeBatchConfig(rawBatch, questions = []) {
+  const src = rawBatch && typeof rawBatch === 'object' ? rawBatch : {};
+  const mode = src.mode === 'custom' ? 'custom' : 'auto';
+  const qById = new Map((questions || []).map((q) => [q.id, q]));
+  const usedQids = new Set();
+  const rawList = Array.isArray(src.customBatches) ? src.customBatches : [];
+  const customBatches = [];
+
+  for (let i = 0; i < rawList.length && customBatches.length < 40; i += 1) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const type = QUIZ_QUESTION_TYPES.includes(item.type) ? item.type : 'mcq_single';
+    const id = cleanStr(item.id, 64) || `batch-${i + 1}`;
+    const title = cleanStr(item.title, 80) || `Batch ${i + 1}`;
+    const rawIds = Array.isArray(item.questionIds) ? item.questionIds : [];
+    const questionIds = [];
+    for (const qidRaw of rawIds) {
+      const qid = cleanStr(qidRaw, 64);
+      const qObj = qById.get(qid);
+      if (!qObj || qObj.type !== type || usedQids.has(qid)) continue;
+      usedQids.add(qid);
+      questionIds.push(qid);
+    }
+    customBatches.push({ id, title, type, questionIds });
+  }
+
+  return { mode, customBatches };
+}
+
 export function normalizeQuizData(raw, fallbackTitle = 'Untitled Quiz') {
   const src = raw && typeof raw === 'object' ? raw : {};
   const title = cleanStr(src.title, 140) || cleanStr(fallbackTitle, 140) || 'Untitled Quiz';
@@ -331,6 +360,7 @@ export function normalizeQuizData(raw, fallbackTitle = 'Untitled Quiz') {
       shuffleQuestions: Boolean(settings.shuffleQuestions),
       defaultTimerSec: clampInt(settings.defaultTimerSec, 0, 3600, 0)
     },
+    batchConfig: normalizeBatchConfig(src.batchConfig, questions),
     questions
   };
 }
@@ -423,7 +453,7 @@ export function createStarterQuizData(title, subtitle = '', withSampleQuestions 
           id: 'q-3',
           type: 'true_false',
           instruction: 'Decide whether the statement is TRUE or FALSE.',
-          questionText: 'In Academic Reading, if the passage directly contradicts the claim, you should choose FALSE (not NOT GIVEN).',
+          questionText: 'In IELTS Reading, if the passage directly contradicts the claim, you should choose FALSE (not NOT GIVEN).',
           points: 1,
           options: [
             { id: 'true', label: 'T', text: 'True', isCorrect: true, explanation: 'Correct: direct contradiction means FALSE.' },
@@ -455,7 +485,7 @@ export function createStarterQuizData(title, subtitle = '', withSampleQuestions 
               { leftId: 'a3', rightId: 'b3', explanation: '' }
             ]
           },
-          generalExplanation: 'Clear structural signposting improves Coherence & Cohesion across both Writing tasks.'
+          generalExplanation: 'Clear structural signposting improves Coherence & Cohesion across both IELTS Writing tasks.'
         },
         {
           id: 'q-5',
@@ -481,7 +511,7 @@ export function createStarterQuizData(title, subtitle = '', withSampleQuestions 
             maxWords: 2,
             placeholder: 'Type short answer...'
           },
-          generalExplanation: '"Commuter" (from the verb "to commute") is high-frequency vocabulary in Academic Listening and Reading.'
+          generalExplanation: '"Commuter" (from the verb "to commute") is high-frequency vocabulary in IELTS Listening Section 2 and Reading.'
         },
         {
           id: 'q-7',

@@ -7,6 +7,7 @@ import { createGeometry3dPicker } from './geometry3dPicker.js';
 import { createGraphPlotterPicker } from './graphPlotterPicker.js';
 import { createChartBuilderPicker } from './chartBuilderPicker.js';
 import { renderFormulaToPngDataUrl } from '../lib/stemMath.js';
+import { diagramText, openDiagramLibrary } from './diagramLibrary.js';
 import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme, getThemeInfo } from '../lib/themes.js';
 
 let bodyFontAliasedPromise = null;
@@ -48,7 +49,7 @@ function ensureSlideDeckBodyFontForExcalidraw() {
 }
 
 const CANVAS_BG_BY_THEME = {
-  'lucky-charm': '#FAF8F2',
+  'du-kich': '#FAF8F2',
   '1': '#F6FBF9',
   '2': '#F2F7FA',
   // Excalidraw dark theme applies invert(93%) hue-rotate(180deg) to canvas colors:
@@ -59,7 +60,7 @@ const CANVAS_BG_BY_THEME = {
 
 // Yellow Highlighter stroke hex (adjusted for Excalidraw dark-mode filter inversion on dark themes)
 const YELLOW_HIGHLIGHTER_HEX_BY_THEME = {
-  'lucky-charm': '#ffda44',
+  'du-kich': '#ffda44',
   '1': '#ffd630',
   '2': '#ffda44',
   '3': '#b88600',
@@ -248,7 +249,7 @@ function computeSceneFingerprint(elements, files) {
 export function mountWhiteboardPresenter(
   rootEl,
   boardSlug,
-  { mode = 'standalone', onBackToLauncher, onCloseOverlay, onThemeSync, isActive = () => true } = {}
+  { mode = 'standalone', onBackToLauncher, onCloseOverlay, onThemeSync, isActive = () => true, apolloCopilot = null } = {}
 ) {
   const isOverlay = mode === 'overlay';
   if (!isOverlay) {
@@ -256,7 +257,7 @@ export function mountWhiteboardPresenter(
     document.title = 'Whiteboard - Teacher Space';
   }
 
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
   let disposed = false;
   let reactRoot = null;
@@ -301,6 +302,14 @@ export function mountWhiteboardPresenter(
           <span class="wb-status is-saved" id="wb-status">${escapeHtml(t('saved'))}</span>
         </div>
         <div class="wb-topbar-right">
+          <details class="wb-apollo-menu">
+            <summary class="ctrl-btn">Apollo</summary>
+            <div class="wb-apollo-actions">
+              ${apolloCopilot ? '<button type="button" class="ctrl-btn" data-wb-apollo="chat">Apollo Copilot</button>' : ''}
+              <button type="button" class="ctrl-btn" data-wb-apollo="draw"></button>
+              <button type="button" class="ctrl-btn" data-wb-apollo="library"></button>
+            </div>
+          </details>
           <button type="button" class="ctrl-btn" id="wb-save-btn" title="${escapeHtml(t('wbSaveTitle'))}">Save</button>
           <button type="button" class="ctrl-btn" id="wb-export-png-btn" title="${escapeHtml(t('wbExportTitle'))}">Export PNG</button>
           <span class="wb-sep" aria-hidden="true"></span>
@@ -332,6 +341,98 @@ export function mountWhiteboardPresenter(
   const titleEl = rootEl.querySelector('#wb-title');
   const statusEl = rootEl.querySelector('#wb-status');
   const stageEl = rootEl.querySelector('#wb-stage');
+  const apolloMenu = rootEl.querySelector('.wb-apollo-menu');
+  const drawDiagramButton = apolloMenu.querySelector('[data-wb-apollo="draw"]');
+  const diagramLibraryButton = apolloMenu.querySelector('[data-wb-apollo="library"]');
+
+  function syncDiagramMenuLabels() {
+    drawDiagramButton.textContent = diagramText('Vẽ với Apollo', 'Draw with Apollo');
+    diagramLibraryButton.textContent = diagramText('Chèn từ thư viện', 'Insert from library');
+  }
+
+  function getDiagramSource() {
+    if (!excalidrawApi || disposed) return '';
+    const selected = excalidrawApi.getAppState().selectedElementIds || {};
+    const text = excalidrawApi.getSceneElements().filter((element) => element.type === 'text' && !element.isDeleted);
+    const selectedText = text.filter((element) => selected[element.id] || selected[element.containerId]);
+    return (selectedText.length ? selectedText : text)
+      .map((element) => element.originalText || element.text)
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 5000);
+  }
+
+  function getDiagramTarget() {
+    return {
+      label: diagramText('Bảng hiện tại', 'Current whiteboard'),
+      async insert(file, title, signal) {
+        const assertBoardReady = () => {
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (!excalidrawApi || disposed || !isActive()) {
+            throw new Error(diagramText('Không còn mở bảng đích. Mở lại bảng rồi thử chèn.', 'The target board is not open. Reopen it and try again.'));
+          }
+        };
+        assertBoardReady();
+        const dataURL = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        const image = new Image();
+        image.src = dataURL;
+        await image.decode();
+        assertBoardReady();
+
+        const api = excalidrawApi;
+        const state = api.getAppState();
+        const zoom = state.zoom?.value || 1;
+        const scale = Math.min(
+          (state.width || stageEl.clientWidth) * 0.74 / (zoom * image.naturalWidth),
+          (state.height || stageEl.clientHeight) * 0.74 / (zoom * image.naturalHeight)
+        );
+        const width = Math.max(1, Math.round(image.naturalWidth * scale));
+        const height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const center = getViewportSceneCenter();
+        const selected = api.getSceneElements().filter((el) => state.selectedElementIds?.[el.id]);
+        const x = selected.length ? Math.max(...selected.map((el) => el.x + el.width)) + 32 / zoom : center.x - width / 2;
+        const y = selected.length ? Math.min(...selected.map((el) => el.y)) : center.y - height / 2;
+        const fileId = crypto.randomUUID();
+        const [element] = excalidrawMod.convertToExcalidrawElements([{
+          type: 'image', fileId, x: Math.round(x), y: Math.round(y), width, height,
+          status: 'saved', customData: { dkDiagramTitle: title }
+        }]);
+        api.addFiles([{ id: fileId, dataURL, mimeType: file.type, created: Date.now() }]);
+        api.updateScene({
+          elements: [...api.getSceneElementsIncludingDeleted(), element],
+          appState: { selectedElementIds: { [element.id]: true } },
+          captureUpdate: excalidrawMod.CaptureUpdateAction.IMMEDIATELY
+        });
+        api.setActiveTool({ type: 'selection' });
+        if (selected.length) api.scrollToContent([element]);
+        scheduleAutosave();
+      }
+    };
+  }
+
+  syncDiagramMenuLabels();
+  apolloMenu.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-wb-apollo]')?.dataset.wbApollo;
+    if (!action) return;
+    apolloMenu.open = false;
+    if (action === 'chat') {
+      apolloCopilot?.toggle();
+    } else {
+      openDiagramLibrary({ target: getDiagramTarget(), initialSource: getDiagramSource(), pick: action === 'library' });
+    }
+  });
+  apolloCopilot?.setContext({
+    kind: 'whiteboard',
+    label: 'Whiteboard',
+    getSnapshot: () => ({ mode: 'whiteboard', title: boardMeta.title, text: getDiagramSource() }),
+    getDiagramSource,
+    getDiagramTarget
+  });
 
   // Spotlight overlay layer
   const spotlightEl = document.createElement('div');
@@ -1459,6 +1560,7 @@ export function mountWhiteboardPresenter(
   }
 
   function onDocumentClickCloseGroups(e) {
+    if (apolloMenu.open && !apolloMenu.contains(e.target)) apolloMenu.open = false;
     if (!openCustomGroup) return;
     const activeWrap = stageEl.querySelector(`[data-wb-tb-group="${openCustomGroup}"]`);
     if (activeWrap && !activeWrap.contains(e.target)) {
@@ -1635,6 +1737,7 @@ export function mountWhiteboardPresenter(
   });
 
   function syncTopbarLangUi() {
+    syncDiagramMenuLabels();
     const isVi = getLang() === 'vi';
     const langBtn = rootEl.querySelector('#wb-lang-btn');
     if (langBtn) {
@@ -1682,6 +1785,12 @@ export function mountWhiteboardPresenter(
   // V = Hand, Q = Selection, R/D/O = Shapes, L = Default Laser (DK Laser has no hotkey), P = Pen, T = Text, H = Smart Yellow Highlighter, S = Spotlight, N = Note, M = Timer, G = Grid, F = Fullscreen
   function onKeyDownCapture(e) {
     if (!isActive()) return;
+    if (document.querySelector('.dk-diagram-dialog[open]')) return;
+    if (e.key === 'Escape' && apolloMenu.open) {
+      apolloMenu.open = false;
+      apolloMenu.querySelector('summary').focus();
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
       e.preventDefault();

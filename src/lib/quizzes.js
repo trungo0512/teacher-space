@@ -233,6 +233,156 @@ export function convertQuestionType(oldQ, nextType, lang = 'vi') {
   return fresh;
 }
 
+function normalizeClientBatchConfig(rawBatch, questions = []) {
+  const src = rawBatch && typeof rawBatch === 'object' ? rawBatch : {};
+  const mode = src.mode === 'custom' ? 'custom' : 'auto';
+  const qById = new Map((questions || []).map((q) => [q.id, q]));
+  const used = new Set();
+  const rawList = Array.isArray(src.customBatches) ? src.customBatches : [];
+  const customBatches = [];
+
+  for (let i = 0; i < rawList.length && customBatches.length < 40; i += 1) {
+    const b = rawList[i];
+    if (!b || typeof b !== 'object') continue;
+    const type = QUIZ_TYPE_BY_ID[b.type] ? b.type : 'mcq_single';
+    const id = String(b.id || `batch-${i + 1}`).trim().slice(0, 64);
+    const title = stripSpecialDashes(b.title || `Batch ${i + 1}`).trim().slice(0, 80) || `Batch ${i + 1}`;
+    const questionIds = [];
+    for (const qidRaw of Array.isArray(b.questionIds) ? b.questionIds : []) {
+      const qid = String(qidRaw || '').trim();
+      const qObj = qById.get(qid);
+      if (!qObj || qObj.type !== type || used.has(qid)) continue;
+      used.add(qid);
+      questionIds.push(qid);
+    }
+    customBatches.push({ id, title, type, questionIds });
+  }
+
+  return { mode, customBatches };
+}
+
+function normalizeInstructionKey(text) {
+  return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function buildAutoBatchesForCustom(questions = [], lang = 'vi') {
+  const groups = new Map();
+  for (const q of questions) {
+    if (!q || !q.id) continue;
+    if (!groups.has(q.type)) groups.set(q.type, []);
+    groups.get(q.type).push(q);
+  }
+  const out = [];
+  let idx = 0;
+  for (const [type, typeQuestions] of groups.entries()) {
+    idx += 1;
+    const meta = QUIZ_TYPE_BY_ID[type] || QUIZ_TYPE_BY_ID.mcq_single;
+    const label = lang === 'en' ? meta.labelEn : meta.labelVi;
+
+    const clusters = [];
+    const clusterByInst = new Map();
+    for (const q of typeQuestions) {
+      const instKey = normalizeInstructionKey(q.instruction);
+      if (instKey) {
+        let bucket = clusterByInst.get(instKey);
+        if (!bucket) {
+          bucket = [];
+          clusterByInst.set(instKey, bucket);
+          clusters.push(bucket);
+        }
+        bucket.push(q.id);
+      } else {
+        clusters.push([q.id]);
+      }
+    }
+
+    out.push({
+      id: `batch-${type}-${idx}`,
+      title: label,
+      type,
+      questionIds: clusters.flat()
+    });
+  }
+  return out;
+}
+
+export function groupBatchQuestionsByInstruction(questions = []) {
+  const out = [];
+  let currentKey = '';
+  for (let index = 0; index < questions.length; index += 1) {
+    const q = questions[index];
+    if (!q) continue;
+    const instText = String(q.instruction || '').trim();
+    const instKey = normalizeInstructionKey(instText);
+    if (instKey && out.length > 0 && currentKey === instKey) {
+      out[out.length - 1].items.push({ q, index });
+    } else {
+      out.push({
+        instruction: instText,
+        items: [{ q, index }]
+      });
+      currentKey = instKey;
+    }
+  }
+  return out;
+}
+
+export function resolveQuizBatches(quiz, lang = 'vi', { includeEmptyCustom = false } = {}) {
+  const questions = Array.isArray(quiz?.questions) ? quiz.questions : [];
+  const cfg = quiz?.batchConfig || { mode: 'auto', customBatches: [] };
+
+  if (cfg.mode !== 'custom' || !Array.isArray(cfg.customBatches) || cfg.customBatches.length === 0) {
+    const autoList = buildAutoBatchesForCustom(questions, lang);
+    const qMap = new Map(questions.map((q) => [q.id, q]));
+    return autoList.map((b) => ({
+      ...b,
+      questions: b.questionIds.map((id) => qMap.get(id)).filter(Boolean)
+    }));
+  }
+
+  const qMap = new Map(questions.map((q) => [q.id, q]));
+  const assigned = new Set();
+  const resolved = cfg.customBatches.map((b) => {
+    const qs = [];
+    for (const qid of b.questionIds || []) {
+      const qObj = qMap.get(qid);
+      if (!qObj || qObj.type !== b.type || assigned.has(qid)) continue;
+      assigned.add(qid);
+      qs.push(qObj);
+    }
+    return {
+      id: b.id,
+      title: b.title,
+      type: b.type,
+      questionIds: qs.map((x) => x.id),
+      questions: qs
+    };
+  });
+
+  // Auto-attach any unassigned questions to a matching-type batch (or create one)
+  for (const q of questions) {
+    if (!q || assigned.has(q.id)) continue;
+    assigned.add(q.id);
+    const existing = resolved.find((b) => b.type === q.type);
+    if (existing) {
+      existing.questionIds.push(q.id);
+      existing.questions.push(q);
+    } else {
+      const meta = QUIZ_TYPE_BY_ID[q.type] || QUIZ_TYPE_BY_ID.mcq_single;
+      const label = lang === 'en' ? meta.labelEn : meta.labelVi;
+      resolved.push({
+        id: `batch-${q.type}-extra`,
+        title: label,
+        type: q.type,
+        questionIds: [q.id],
+        questions: [q]
+      });
+    }
+  }
+
+  return includeEmptyCustom ? resolved : resolved.filter((b) => b.questions.length > 0);
+}
+
 export function normalizeClientQuizData(raw, fallbackTitle = 'Untitled Quiz') {
   const src = raw && typeof raw === 'object' ? raw : {};
   const title = stripSpecialDashes(src.title || fallbackTitle).trim() || 'Untitled Quiz';
@@ -274,6 +424,7 @@ export function normalizeClientQuizData(raw, fallbackTitle = 'Untitled Quiz') {
       shuffleQuestions: Boolean(src.settings?.shuffleQuestions),
       defaultTimerSec: Number(src.settings?.defaultTimerSec) || 0
     },
+    batchConfig: normalizeClientBatchConfig(src.batchConfig, questions),
     questions
   };
 }

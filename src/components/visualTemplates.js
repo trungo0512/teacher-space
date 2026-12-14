@@ -477,7 +477,7 @@ function renderEventList(data) {
           <span class="vs-el-avatar">${esc(data.initials || 'AN')}</span>
           <div class="vs-el-pmeta">
             <strong>${renderRichText(data.userName || 'Alex Nguyen', { multiline: false, bullets: false })}</strong>
-            <span>${renderRichText(data.userRole || 'Study Mentor', { multiline: false, bullets: false })}</span>
+            <span>${renderRichText(data.userRole || 'IELTS Mentor', { multiline: false, bullets: false })}</span>
           </div>
           <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg>
         </div>

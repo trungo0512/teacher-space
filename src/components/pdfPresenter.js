@@ -23,7 +23,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   document.body.className = 'paper-grid mode-presenter mode-pdf';
   document.title = `${book.title} - Teacher Space`;
 
-  let activeTheme = applyTheme(getSavedTheme('lucky-charm'));
+  let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
   let pdfDoc = null;
   let totalPages = 1;

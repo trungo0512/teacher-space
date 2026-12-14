@@ -12216,6 +12216,7 @@ html[data-palette="4"] .dw-wxclock.is-scene-fog .dw-wxc-left {
   display: flex;
   align-items: center;
   min-width: 0;
+  padding-right: 22px;
 }
 
 .dw-wxc-scene-btn {
@@ -12280,6 +12281,26 @@ html[data-palette="4"] .dw-wxclock.is-scene-fog .dw-wxc-left {
   transform: rotate(35deg);
 }
 
+.dw-wxc-left-body {
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.dw-wxc-meta-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
 .dw-wxc-temp {
   font-family: var(--font-sans);
   font-size: 28px;
@@ -12290,18 +12311,31 @@ html[data-palette="4"] .dw-wxclock.is-scene-fog .dw-wxc-left {
   margin: 0;
 }
 
-.dw-wxc-left-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-}
-
 .dw-wxc-city {
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
+}
+
+.dw-wxc-hero-icon {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0 4px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.dw-wxc-hero-icon .dw-wx-icon-dual {
+  width: 50px;
+  height: 50px;
 }
 
 /* Right borderless Clock column blended into widget background */
@@ -13007,6 +13041,99 @@ html[data-palette="4"] .note-topbar {
 .note-present-cta:hover {
   filter: brightness(1.08);
   transform: translateY(-0.5px);
+}
+
+.note-export-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.note-export-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-elevated);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.note-export-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.note-export-btn:hover,
+.note-export-btn.is-open {
+  background: var(--paper);
+  border-color: var(--accent);
+}
+
+.note-export-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.note-export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 268px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper-elevated);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.note-export-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 0.12s ease;
+}
+
+.note-export-item:hover {
+  background: var(--paper);
+}
+
+.note-export-item strong {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.note-export-item small {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.note-export-sep {
+  height: 1px;
+  background: var(--paper-border);
+  margin: 4px 6px;
 }
 
 /* Row 2: Elevated Pill Horizontal Toolbar (Screenshot 1 & 2) */
@@ -15585,7 +15712,12 @@ html[data-palette="4"] .apollo-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.apollo-feed::-webkit-scrollbar {
+  display: none;
 }
 
 .apollo-empty {
@@ -15849,10 +15981,16 @@ html[data-palette="3"] .apollo-apply-btn {
   background: rgba(var(--grid-rgb), 0.06);
   max-height: 150px;
   overflow: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   font-family: var(--font-mono);
   font-size: 10.5px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.apollo-action-prev pre::-webkit-scrollbar {
+  display: none;
 }
 
 .apollo-key-banner[hidden],
@@ -15895,7 +16033,13 @@ html[data-palette="4"] .apollo-compose {
   font-size: 12.5px;
   line-height: 1.45;
   outline: none;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.apollo-input::-webkit-scrollbar {
+  display: none;
 }
 
 html[data-palette="3"] .apollo-input,

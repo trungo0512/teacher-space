@@ -13,8 +13,8 @@ SLIDE-DECK/
 ├── src/                     # Engine trình chiếu Vite (KHÔNG cần sửa khi thêm bài mới)
 └── decks/
     ├── _template/           # Thư mục mẫu (tự động ẩn khỏi trang Mục lục)
-    ├── 01-welcome-walkthrough/ # Bài mẫu 1
-    ├── 02-interactive-quiz-showcase/ # Bài mẫu 2
+    ├── 01-sample-deck/     # Bài mẫu 1
+    ├── 02-demo-tropical/    # Bài mẫu 2
     └── <slug-bai-moi>/      # Bài mới bất kỳ (chỉ cần tạo thư mục theo đúng cấu trúc)
         ├── slides.json      # Metadata + danh sách slide
         └── images/          # Ảnh riêng của bài đó (png, jpg, webp, svg)
@@ -67,7 +67,7 @@ Không cần viết thẻ HTML trong `slides.json`. Dùng trực tiếp 3 cú ph
 
 Nguyên tắc trình bày Editorial Study Note:
 - **Thứ tự bắt buộc 2 slide đầu tiên của mọi deck:**
-  1. **Slide 1 (`cover`):** Trang bìa tiêu đề chính (`kicker`: `"Study Guide"`, `meta` gồm `@teacherspace` / `TEACHER SPACE` và `SKILL`).
+  1. **Slide 1 (`cover`):** Trang bìa tiêu đề chính (`kicker`: `"Tự Học Tiếng Anh"`, `meta` gồm `@teacher-space` / `TEACHER SPACE` và `SKILL`).
   2. **Slide 2 (`toc`):** Trang **Contents (Mục lục)** có danh sách bookmark tự động (hoặc tùy chỉnh) cho phép click nhảy thẳng tới từng slide/phần trong bài.
 - **Nội dung hoàn toàn phi kỹ thuật (non-technical):** Chữ hiển thị trên slide chỉ viết cho người nghe/học viên, tuyệt đối không đưa tên biến, JSON, tên layout, đường dẫn thư mục hay thuật ngữ lập trình vào nội dung slide.
 - **Chuẩn nhãn tiếng Anh cho metadata điều hướng:** Trường `chapter` (cạnh số trang `02 / 06`) và `kicker` (nhãn Section trên tiêu đề) viết bằng tiếng Anh ngắn gọn, ví dụ `"chapter": "Core Theory"`, `"kicker": "Section 01 · Critical Thinking"`.
@@ -96,7 +96,7 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
   "title": "Tiêu đề lớn có *từ khóa nhấn*",
   "subtitle": "Đoạn dẫn ngắn có ==ý cốt lõi==.",
   "meta": [
-    { "label": "@teacherspace", "value": "TEACHER SPACE" },
+    { "label": "@teacher-space", "value": "TEACHER SPACE" },
     { "label": "SKILL", "value": "Reading · Writing · Vocabulary · Grammar" }
   ]
 }
@@ -197,7 +197,7 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
     "Điểm nhớ 3."
   ],
   "cta": "Hỏi đáp & Thực hành",
-  "contact": "teacherspace.studio"
+  "contact": "teacher-space.local"
 }
 ```
 
@@ -238,10 +238,11 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
 ```
 - `decor`: Hình minh họa nét mảnh editorial dưới đoạn văn (`biophilic`, `tea-*`, `sky-*`, `lang-*`, `wild-*`, `violin-*`, `climate-*`, hoặc `default`).
 
-### 10) `questions` - Question Types in Slides (4 Nhóm bố cục câu hỏi)
+### 10) `questions` - Question Types in Slides (Đủ 12 Mã `reading_intensive` chia 4 Nhóm A-B-C-D)
 ```json
 {
   "type": "questions",
+  "qType": "rsc",
   "chapter": "Questions 1 - 7",
   "kicker": "Questions 1 - 7 · Sentence Completion",
   "title": "Complete the *Sentences*",
@@ -256,12 +257,18 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
   ]
 }
 ```
-- **4 Nhóm bố cục câu hỏi trong Slide:**
-  - **Nhóm A (Full-width Accordion):** Accordion từng dòng. Unseal 1 lần từ `Question X` -> full wording, 1 thẻ mở duy nhất, 3 icon phải (`Evidence · Answer · Chevron`), Evidence Level-2 ẩn scrollbar và **tự động drop-up ngược lên trên** nếu thẻ nằm sát đáy màn hình.
-  - **Nhóm B (Option Box + Accordion):** Truyền thêm `group_options` (mảng string `i. ...` hoặc `A. ...`) và tùy chọn `optionBoxTitle`. Trên 16:9 hiện **Option Box cố định bên trái** + khoảng thở + Question Accordion bên phải; khi mở Answer sẽ tự động highlight dòng option khớp bên trái.
-  - **Nhóm C (Table, Summary, Notes, Flow-Chart, Diagram):** Hỗ trợ bảng có chỗ trống `[ Q ___ ]`, đoạn tóm tắt liền mạch (có hoặc không kèm Option Box trái), ghi chú 2/3 trái + 1/3 phải Evidence Panel, sơ đồ tiến trình đọc dấu `→` và sơ đồ ảnh WebP gắn điểm số tương tác. Khi bấm Show Answer tự động highlight và in đậm đáp án bên trong hộp Evidence.
-  - **Nhóm D (Multiple Choice):** Mỗi item có mảng `options`. Khi mở thẻ Accordion sẽ xổ lưới đáp án 2 cột ngay trong thẻ; hỗ trợ câu chọn 1 hoặc nhiều đáp án đúng.
-  - **Quy tắc ngôn ngữ hiển thị:** Không đưa mã kỹ thuật nội bộ vào `title`, `subtitle`, `kicker` hay `meta` hiển thị cho học viên.
+- **4 Nhóm `qType` chuẩn hóa trực tiếp từ schema `reading_intensive`:**
+  - **Nhóm A (`rtf`, `rsc`, `rmi`):** Full-width Accordion từng dòng. Unseal 1 lần từ `Question X` -> full wording, 1 thẻ mở duy nhất, 3 icon phải (`Evidence · Answer · Chevron`), Evidence Level-2 ẩn scrollbar và **tự động drop-up ngược lên trên** nếu thẻ nằm sát đáy màn hình.
+  - **Nhóm B (`rmh`, `rmf`, `rmse`):** Truyền thêm `group_options` (mảng string `i. ...` hoặc `A. ...`) và tùy chọn `optionBoxTitle`. Trên 16:9 hiện **Option Box cố định bên trái** + khoảng thở + Question Accordion bên phải; khi mở Answer sẽ tự động highlight dòng option khớp bên trái.
+  - **Nhóm C (`rntc` Table, `rntc` Notes, `rsmc1`, `rsmc2`, `rdfc`):**
+    - `rntc` Table (`display_mode: "table"` + `headers` + phân cột `|`): tự gộp dòng lặp nhiều chỗ trống, vẽ bảng + ô trống bấm được `[ Q ___ ]` + thanh điều khiển đáy.
+    - `rsmc1` / `rsmc2`: ghép đoạn summary liền mạch (tự gộp câu nhiều chỗ trống); riêng `rsmc2` kèm Option Box cố định bên trái.
+    - `rntc` Notes: chia **2/3 bên trái Notes phân cấp + 1/3 bên phải Evidence Panel** để không đứt mạch đọc.
+    - `rdfc` Flow-chart (không có `image`): tự đọc mũi tên `→` để tách Hub, tẻ nhánh song song (`fork`) và hội tụ (`converge`) đúng cấu trúc sơ đồ Cambridge.
+    - `rdfc` Diagram Labelling (có `"image": "ten-anh.webp"`): cắt bỏ hộp chữ scan cũ khỏi ảnh WebP, hiển thị hình minh họa trên + thẻ câu hỏi Editorial bên dưới, gắn nhãn số tương tác (`pinX`, `pinY` theo `%`) ngay đầu mỗi đường gióng trên ảnh.
+  - **Tự động highlight đáp án trong Evidence:** Với toàn bộ dạng điền từ (`rsc`, `rntc`, `rsmc1`, `rdfc`), khi bấm Show Answer sẽ tự động highlight + in đậm đúng từ/cụm đáp án bên trong hộp Evidence (khi chưa bấm Answer vẫn hiển thị bình thường để không lộ đáp án).
+  - **Quy tắc ngôn ngữ hiển thị:** Tuyệt đối không đưa mã kỹ thuật (`rmh`, `rmf`, `rtf`, `rdfc`, `rsmc1`, `rsmc2`, `rmcq1`, `rmcq2`, `rntc`, `rsc`, `rmi`) vào `title`, `subtitle`, `kicker` hay `meta` hiển thị cho học viên - chỉ giữ ở trường nội bộ `qType`.
+  - **Nhóm D (`rmcq1`, `rmcq2`):** Mỗi item có mảng `options`. Khi mở thẻ Accordion sẽ xổ lưới đáp án 2 cột ngay trong thẻ; `rmcq2` hỗ trợ `q_count` (tự hiện `Questions 38-40`) và mảng `answer` highlight đồng loạt nhiều đáp án đúng.
 
 ---
 

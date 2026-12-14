@@ -2,6 +2,7 @@ import { escapeHtml, parseInline, stripMarkup } from '../lib/markdown.js';
 import { t } from '../lib/i18n.js';
 import { THEMES, applyGrid, applyTheme, getLogoForTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
 import { renderSlideContent, renderWireframe } from './layouts.js';
+import { addSlideGlosses } from './slideGlosses.js';
 import { createTeacherTools } from './teacherTools.js';
 import { createTeacherWidgets } from './teacherWidgets.js';
 import { createStemPicker } from './stemPicker.js';
@@ -714,6 +715,13 @@ export function mountPresenter(rootEl, deck, { onBackToLauncher, apolloCopilot =
     apolloCopilot.setContext({
       kind: 'deck',
       label: `Deck · ${pad2(currentIndex)}/${pad2(total)}`,
+      getDiagramTarget: () => slideEditor?.getDiagramTarget(),
+      getDiagramSource: () => {
+        const slide = deck.slides[currentIndex - 1];
+        if (!slide) return '';
+        const { title, subtitle, paragraph, body, quote, points, items, elements } = slide;
+        return JSON.stringify({ title, subtitle, paragraph, body, quote, points, items, elements }).slice(0, 5000);
+      },
       getSnapshot: () => ({
         mode: 'deck',
         title: deck.title,
@@ -749,7 +757,7 @@ export function mountPresenter(rootEl, deck, { onBackToLauncher, apolloCopilot =
             deckData: {
               title: deck.title,
               subtitle: deck.subtitle || '',
-              defaultTheme: deck.defaultTheme || 'lucky-charm',
+              defaultTheme: deck.defaultTheme || 'du-kich',
               defaultGrid: deck.defaultGrid !== false,
               slides: deck.slides
             }
@@ -768,6 +776,7 @@ export function mountPresenter(rootEl, deck, { onBackToLauncher, apolloCopilot =
   }
 
   function bindSlideMainInteractions(slide, stageEl) {
+    addSlideGlosses(rootEl.querySelector('.slide-main'), deck);
     rootEl.querySelectorAll('.slide-main [data-goto]').forEach((btn) => {
       btn.addEventListener('click', () => {
         goToSlide(parseInt(btn.dataset.goto, 10));

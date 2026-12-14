@@ -6,6 +6,7 @@ import './styles/engine.css';
 import './styles/quiz.css';
 import './styles/visual-fonts.css';
 import './styles/visual.css';
+import './styles/apollo-workspace.css';
 import { getDeckBySlug, hydrateDecksFromServer } from './lib/decks.js';
 import { getCourseBookById, fetchCourseBookById } from './lib/books.js';
 import { mountLauncher } from './components/launcher.js';
@@ -49,6 +50,15 @@ function navigateToLauncher(folderId = '') {
     : window.location.pathname;
   window.history.pushState(null, '', url);
   route();
+}
+
+function navigateBackToLibrary(fallbackFolder = 'dashboard') {
+  let prev = '';
+  try {
+    prev = sessionStorage.getItem('dk_active_launcher_folder_v1') || '';
+  } catch {}
+  const target = prev && prev !== 'mail' ? prev : fallbackFolder;
+  navigateToLauncher(target);
 }
 
 function navigateToCalendar() {
@@ -123,7 +133,7 @@ async function openLocalDocFile(file) {
     cleanupCurrent = mountPdfPresenter(
       appRoot,
       { id: 'local', title, format: 'pdf', url: blobUrl, isLocalFile: true },
-      { onBackToLauncher: navigateToLauncher }
+      { onBackToLauncher: () => navigateBackToLibrary('documents') }
     );
     return;
   }
@@ -157,7 +167,7 @@ async function openLocalDocFile(file) {
       cleanupCurrent = mountPdfPresenter(
         appRoot,
         { id: `local-${ext}`, title, format: 'pdf', sourceFormat: ext, url: blobUrl, isLocalFile: true },
-        { onBackToLauncher: navigateToLauncher }
+        { onBackToLauncher: () => navigateBackToLibrary('documents') }
       );
       return;
     }
@@ -167,7 +177,7 @@ async function openLocalDocFile(file) {
 
   if (ext === 'doc' || ext === 'ppt') {
     window.alert('File định dạng cũ (.doc/.ppt) cần Microsoft Office hoặc LibreOffice để mở. Vui lòng lưu sang .docx/.pptx hoặc .pdf.');
-    navigateToLauncher();
+    navigateBackToLibrary('documents');
     return;
   }
 
@@ -175,7 +185,7 @@ async function openLocalDocFile(file) {
   cleanupCurrent = mountDocPresenter(
     appRoot,
     { id: `local-${ext}`, title, format: ext, file, isLocalFile: true },
-    { onBackToLauncher: navigateToLauncher }
+    { onBackToLauncher: () => navigateBackToLibrary('documents') }
   );
 }
 
@@ -221,12 +231,12 @@ function route() {
       .then(({ mountVisualPresenter }) => {
         if (mountedKey !== token) return;
         cleanupCurrent = mountVisualPresenter(appRoot, visualSlug, {
-          onBackToLauncher: navigateToLauncher
+          onBackToLauncher: () => navigateBackToLibrary('visuals')
         });
       })
       .catch(() => {
         if (mountedKey !== token) return;
-        navigateToLauncher();
+        navigateBackToLibrary('visuals');
       });
   } else if (quizSlug) {
     closeWhiteboardOverlay();
@@ -238,13 +248,13 @@ function route() {
       .then(({ mountQuizPresenter }) => {
         if (mountedKey !== token) return;
         cleanupCurrent = mountQuizPresenter(appRoot, quizSlug, {
-          onBackToLauncher: navigateToLauncher,
+          onBackToLauncher: () => navigateBackToLibrary('quizzes'),
           apolloCopilot
         });
       })
       .catch(() => {
         if (mountedKey !== token) return;
-        navigateToLauncher();
+        navigateBackToLibrary('quizzes');
       });
   } else if (noteSlug) {
     closeWhiteboardOverlay();
@@ -256,18 +266,19 @@ function route() {
       .then(({ mountNotePresenter }) => {
         if (mountedKey !== token) return;
         cleanupCurrent = mountNotePresenter(appRoot, noteSlug, {
-          onBackToLauncher: navigateToLauncher,
+          onBackToLauncher: () => navigateBackToLibrary('notes-boards'),
           apolloCopilot
         });
       })
       .catch(() => {
         if (mountedKey !== token) return;
-        navigateToLauncher();
+        navigateBackToLibrary('notes-boards');
       });
   } else if (boardSlug) {
     closeWhiteboardOverlay();
     apolloCopilot.close();
-    apolloCopilot.setVisible(false);
+    apolloCopilot.setContext(null);
+    apolloCopilot.setVisible(true);
     const token = nextKey;
     document.body.className = 'paper-grid mode-presenter mode-whiteboard';
     appRoot.innerHTML = `<div class="wb-shell paper-grid"><div class="wb-stage"><div class="wb-loading">Opening whiteboard...</div></div></div>`;
@@ -276,12 +287,13 @@ function route() {
         if (mountedKey !== token) return;
         cleanupCurrent = mountWhiteboardPresenter(appRoot, boardSlug, {
           mode: 'standalone',
-          onBackToLauncher: navigateToLauncher
+          apolloCopilot,
+          onBackToLauncher: () => navigateBackToLibrary('notes-boards')
         });
       })
       .catch(() => {
         if (mountedKey !== token) return;
-        navigateToLauncher();
+        navigateBackToLibrary('notes-boards');
       });
   } else if (bookId) {
     apolloCopilot.close();
@@ -289,11 +301,11 @@ function route() {
     const mountFoundBook = (resolvedBook) => {
       if (resolvedBook.format === 'docx' || resolvedBook.format === 'pptx') {
         cleanupCurrent = mountDocPresenter(appRoot, resolvedBook, {
-          onBackToLauncher: navigateToLauncher
+          onBackToLauncher: () => navigateBackToLibrary('documents')
         });
       } else {
         cleanupCurrent = mountPdfPresenter(appRoot, resolvedBook, {
-          onBackToLauncher: navigateToLauncher
+          onBackToLauncher: () => navigateBackToLibrary('documents')
         });
       }
     };
@@ -317,18 +329,18 @@ function route() {
           if (resolvedBook) {
             mountFoundBook(resolvedBook);
           } else {
-            navigateToLauncher();
+            navigateBackToLibrary('documents');
           }
         })
         .catch(() => {
           if (mountedKey !== token) return;
-          navigateToLauncher();
+          navigateBackToLibrary('documents');
         });
     }
   } else if (deck) {
     apolloCopilot.setVisible(true);
     cleanupCurrent = mountPresenter(appRoot, deck, {
-      onBackToLauncher: navigateToLauncher,
+      onBackToLauncher: () => navigateBackToLibrary('dashboard'),
       apolloCopilot
     });
   } else if (classesFlag) {
@@ -342,7 +354,7 @@ function route() {
         if (mountedKey !== token) return;
         cleanupCurrent = mountClassesPresenter(appRoot, {
           initialClassId: classId || '',
-          onBackToLauncher: navigateToLauncher,
+          onBackToLauncher: () => navigateBackToLibrary('dashboard'),
           onSelectClassUrl: (cid) => {
             const q = cid ? `?classes=1&class=${encodeURIComponent(cid)}` : '?classes=1';
             window.history.replaceState(null, '', `${window.location.pathname}${q}`);
@@ -352,12 +364,12 @@ function route() {
       })
       .catch(() => {
         if (mountedKey !== token) return;
-        navigateToLauncher();
+        navigateBackToLibrary('dashboard');
       });
   } else if (app === 'calendar') {
     apolloCopilot.setVisible(true);
     cleanupCurrent = mountStudyCalendar(appRoot, {
-      onBackToLauncher: () => navigateToLauncher(''),
+      onBackToLauncher: () => navigateToLauncher('calendar'),
       apolloCopilot
     });
   } else {

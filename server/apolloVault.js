@@ -14,8 +14,8 @@ const PROVIDER_DEFAULTS = {
 };
 
 const LOCAL_DEFAULT_URLS = {
-  ollama: 'http://localhost:11434/v1',
-  lmstudio: 'http://localhost:1234/v1'
+  ollama: 'http://127.0.0.1:11434/v1',
+  lmstudio: 'http://127.0.0.1:1234/v1'
 };
 
 const VAULT_AAD = Buffer.from('dk-studio-apollo-vault-v1', 'utf8');

@@ -35,6 +35,14 @@ import {
   fetchClassesData,
   saveClassItem
 } from '../../lib/classes.js';
+import {
+  GCAL_UPDATED_EVENT,
+  deleteGcalConfig,
+  fetchGcalEvents,
+  getGcalConfig,
+  saveGcalConfig,
+  triggerGcalSync
+} from '../../lib/gcalClient.js';
 import { bindDkDropdowns, closeDkDropdownsOutside, renderDkDropdown } from '../dkDropdown.js';
 import './studyCalendar.css';
 
@@ -92,6 +100,10 @@ const TAG_SVG =
   '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg>';
 const EDIT_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.7 12.5 2.5 13.5l1-3.2 7.8-7.6Z"/></svg>';
+const SYNC_SVG =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 4.8A5.4 5.4 0 0 0 3.6 4.4M2.8 11.2A5.4 5.4 0 0 0 12.4 11.6"/><path d="M13.4 2.2v2.8h-2.8M2.6 13.8V11h2.8"/></svg>';
+const GEAR_SVG =
+  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 2.2v1.3M8 12.5v1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M2.2 8h1.3M12.5 8h1.3M3.9 12.1l.9-.9M11.2 4.8l.9-.9"/></svg>';
 
 function generateClassShortCode() {
   const letters = 'abcdefghijklmnopqrstuvwxyz';
@@ -163,8 +175,111 @@ export function mountCalendarView(
   };
 
   let syncedClasses = [];
+  let gcalEvents = [];
+  let gcalMeta = {
+    configured: false,
+    maxFeeds: 2,
+    feeds: [],
+    syncedAt: '',
+    count: 0,
+    syncing: false,
+    statusText: '',
+    statusErr: false
+  };
   let allItems = [];
   let modalState = null;
+
+  const formatGcalSyncedTime = (iso) => {
+    if (!iso) return '';
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return '';
+      return dt.toLocaleTimeString(getLang() === 'vi' ? 'vi-VN' : 'en-GB', {
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  const reloadGcalData = async () => {
+    try {
+      const [cfgRes, evRes] = await Promise.all([
+        getGcalConfig().catch(() => null),
+        fetchGcalEvents().catch(() => null)
+      ]);
+      if (unmounted) return;
+      if (cfgRes?.config) {
+        gcalMeta.configured = Boolean(cfgRes.config.configured);
+        gcalMeta.maxFeeds = Number(cfgRes.config.maxFeeds || 2);
+        gcalMeta.feeds = Array.isArray(cfgRes.config.feeds) ? cfgRes.config.feeds : [];
+        if (cfgRes.syncedAt) gcalMeta.syncedAt = cfgRes.syncedAt;
+        if (typeof cfgRes.count === 'number') gcalMeta.count = cfgRes.count;
+      }
+      if (evRes) {
+        gcalEvents = Array.isArray(evRes.events) ? evRes.events : [];
+        if (typeof evRes.configured === 'boolean') gcalMeta.configured = evRes.configured;
+        if (evRes.syncedAt) gcalMeta.syncedAt = evRes.syncedAt;
+        if (typeof evRes.count === 'number') gcalMeta.count = evRes.count;
+      }
+      render();
+      if (modalState?.kind === 'gcal_setup') renderModal();
+    } catch {}
+  };
+
+  const handleOneClickGcalSync = async () => {
+    if (gcalMeta.syncing) return;
+    gcalMeta.syncing = true;
+    gcalMeta.statusErr = false;
+    gcalMeta.statusText = '';
+    render();
+    try {
+      const res = await triggerGcalSync();
+      if (unmounted) return;
+      gcalEvents = Array.isArray(res.events) ? res.events : [];
+      gcalMeta.syncedAt = res.syncedAt || new Date().toISOString();
+      gcalMeta.count = Number(res.count ?? gcalEvents.length);
+      if (res.config) {
+        gcalMeta.configured = Boolean(res.config.configured);
+        gcalMeta.feeds = Array.isArray(res.config.feeds) ? res.config.feeds : gcalMeta.feeds;
+      }
+      gcalMeta.statusErr = false;
+      gcalMeta.statusText =
+        getLang() === 'vi'
+          ? `Đã đồng bộ ${gcalMeta.count} sự kiện lúc ${formatGcalSyncedTime(gcalMeta.syncedAt)}`
+          : `Synced ${gcalMeta.count} events at ${formatGcalSyncedTime(gcalMeta.syncedAt)}`;
+    } catch (err) {
+      if (unmounted) return;
+      gcalMeta.statusErr = true;
+      gcalMeta.statusText = err?.message || (getLang() === 'vi' ? 'Đồng bộ Google Calendar thất bại.' : 'Google Calendar sync failed.');
+    } finally {
+      gcalMeta.syncing = false;
+      if (!unmounted) {
+        render();
+        if (modalState?.kind === 'gcal_setup') renderModal();
+      }
+    }
+  };
+
+  const openGcalSetupModal = () => {
+    hidePopover();
+    modalState = {
+      mode: 'create',
+      kind: 'gcal_setup',
+      error: '',
+      saving: false,
+      draft: {
+        label: 'Google Calendar',
+        icsUrl: '',
+        color: gcalMeta.feeds.length === 0 ? '#0EA5E9' : '#10B981',
+        autoSyncMinutes: 15,
+        syncRangeMode: 'default',
+        syncFromDate: getTodayIso()
+      }
+    };
+    renderModal();
+  };
 
   const reloadClasses = () => {
     fetchClassesData()
@@ -298,6 +413,15 @@ export function mountCalendarView(
   function openEditModal(item) {
     if (!item) return;
     hidePopover();
+    if (item.source === 'gcal') {
+      modalState = {
+        mode: 'view',
+        kind: 'gcal_readonly',
+        item
+      };
+      renderModal();
+      return;
+    }
     if (item.source === 'class') {
       const cls = syncedClasses.find((c) => c.id === item.classId);
       if (!cls) return;
@@ -713,6 +837,237 @@ export function mountCalendarView(
     }
 
     const lang = getLang();
+
+    if (modalState.kind === 'gcal_readonly') {
+      const ev = modalState.item || {};
+      const tagMeta = resolveTagMeta(ev, lang);
+      const timeLabel = ev.allDay
+        ? (lang === 'vi' ? 'Cả ngày' : 'All day')
+        : ev.endTime
+          ? `${ev.startTime} - ${ev.endTime}`
+          : ev.startTime || '';
+      modalRootEl.innerHTML = `
+        <div class="cf-modal-backdrop" data-cal-close-modal>
+          <div class="cf-modal cal-modal cal-gcal-modal" role="dialog" aria-modal="true">
+            <div class="cal-modal-topbar">
+              <span class="cal-gcal-ro-badge">
+                <span class="cal-type-dot" style="background:${escapeHtml(tagMeta.color)};"></span>
+                <span>${escapeHtml(tagMeta.label)}</span>
+                <small>(${escapeHtml(lang === 'vi' ? 'Chỉ đọc' : 'Read-only')})</small>
+              </span>
+              <button type="button" class="cf-close-btn" data-cal-close-modal aria-label="${escapeHtml(t('close'))}">×</button>
+            </div>
+            <h3 class="cal-gcal-ro-title">${escapeHtml(ev.title || '')}</h3>
+            <div class="cal-gcal-ro-meta">
+              <div><strong>${escapeHtml(lang === 'vi' ? 'Thời gian:' : 'When:')}</strong> ${escapeHtml(formatSelectedDateLabel(ev.date, lang))}${ev.endDate && ev.endDate > ev.date ? ` - ${escapeHtml(formatSelectedDateLabel(ev.endDate, lang))}` : ''} | ${escapeHtml(timeLabel)}</div>
+              ${ev.location ? `<div><strong>${escapeHtml(lang === 'vi' ? 'Địa điểm:' : 'Location:')}</strong> ${escapeHtml(ev.location)}</div>` : ''}
+            </div>
+            ${ev.note ? `<div class="cal-gcal-ro-note">${escapeHtml(ev.note)}</div>` : ''}
+            <p class="cal-gcal-ro-hint">${escapeHtml(lang === 'vi' ? 'Sự kiện được đồng bộ 1 chiều từ Google Calendar. Mọi chỉnh sửa trên app sẽ không ghi ngược lên Google.' : 'Synced one-way from Google Calendar. Changes are never written back to Google Calendar.')}</p>
+            <div class="cal-modal-footer">
+              <span></span>
+              <button type="button" class="ctrl-btn is-active" data-cal-close-modal>${escapeHtml(t('close'))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      modalRootEl.querySelectorAll('[data-cal-close-modal]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          if (e.target === el || el.tagName === 'BUTTON') closeModal();
+        });
+      });
+      return;
+    }
+
+    if (modalState.kind === 'gcal_setup') {
+      const feeds = Array.isArray(gcalMeta.feeds) ? gcalMeta.feeds : [];
+      const maxFeeds = Number(gcalMeta.maxFeeds || 2);
+      const d = modalState.draft;
+      const gcalColors = ['#0EA5E9', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899'];
+      const isVi = lang === 'vi';
+      modalRootEl.innerHTML = `
+        <div class="cf-modal-backdrop" data-cal-close-modal>
+          <div class="cf-modal cal-modal cal-gcal-modal" role="dialog" aria-modal="true">
+            <div class="cal-modal-topbar">
+              <div>
+                <h3 class="cal-gcal-setup-title">${escapeHtml(isVi ? 'Đồng bộ Google Calendar (1 chiều)' : 'Google Calendar Sync (One-Way)')}</h3>
+                <p class="cal-gcal-setup-sub">${escapeHtml(isVi ? 'Tự động đồng bộ lịch từ Google Calendar về app mỗi 15 phút. Không ghi ngược lên Google.' : 'Auto-syncs read-only events every 15 min from Google Calendar. Never writes back to Google.')}</p>
+              </div>
+              <button type="button" class="cf-close-btn" data-cal-close-modal aria-label="${escapeHtml(t('close'))}">×</button>
+            </div>
+
+            ${
+              feeds.length > 0
+                ? `<div class="cal-gcal-feed-list">
+                    ${feeds
+                      .map(
+                        (f) => `
+                      <div class="cal-gcal-feed-item">
+                        <span class="cal-type-dot" style="background:${escapeHtml(f.color)};"></span>
+                        <div class="cal-gcal-feed-info">
+                          <strong>${escapeHtml(f.label)}</strong>
+                          <small>${escapeHtml(f.syncRangeMode === 'custom' && f.syncFromDate ? `${isVi ? 'Từ ngày' : 'From'} ${f.syncFromDate}` : (isVi ? 'Mặc định 180 ngày' : 'Default 180 days'))} | ${escapeHtml(isVi ? 'Đã mã hóa .ics' : 'Encrypted .ics')}</small>
+                        </div>
+                        <button type="button" class="cal-tag-action-btn is-danger" data-gcal-del-id="${escapeHtml(f.id)}" ${modalState.saving ? 'disabled' : ''}>${escapeHtml(isVi ? 'Gỡ' : 'Remove')}</button>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''
+            }
+
+            ${
+              feeds.length < maxFeeds
+                ? `<div class="cal-gcal-form">
+                    <div class="cal-gcal-guide">
+                      <strong>${escapeHtml(isVi ? 'Cách lấy link lịch (10 giây):' : 'How to get your iCal link (10 sec):')}</strong>
+                      <ol>
+                        <li>${escapeHtml(isVi ? 'Mở Google Calendar trên máy tính -> Settings (bánh răng).' : 'Open Google Calendar on desktop -> Settings.')}</li>
+                        <li>${escapeHtml(isVi ? 'Chọn tên lịch bên trái -> kéo xuống mục Integrate calendar.' : 'Select your calendar on the left -> scroll to Integrate calendar.')}</li>
+                        <li>${escapeHtml(isVi ? 'Copy mục "Secret address in iCal format" (.ics) và dán vào đây.' : 'Copy "Secret address in iCal format" (.ics) and paste below.')}</li>
+                      </ol>
+                    </div>
+                    <div class="cal-cls-grid2">
+                      <label class="cal-cls-field">
+                        <span>${escapeHtml(isVi ? 'Tên lịch hiển thị' : 'Calendar Label')}</span>
+                        <input type="text" id="cal-gcal-label" class="cal-chip-input" value="${escapeHtml(d.label)}" placeholder="Google Calendar" maxlength="50" />
+                      </label>
+                      <div class="cal-cls-field">
+                        <span>${escapeHtml(isVi ? 'Màu sự kiện' : 'Color')}</span>
+                        <div class="cal-color-swatches" style="padding-top:4px;">
+                          ${gcalColors
+                            .map(
+                              (hex) => `<button type="button" class="cal-color-dot ${d.color === hex ? 'is-active' : ''}" data-gcal-color="${hex}" style="background:${hex};" aria-label="${hex}"></button>`
+                            )
+                            .join('')}
+                        </div>
+                      </div>
+                    </div>
+                    <label class="cal-cls-field">
+                      <span>${escapeHtml(isVi ? 'Secret address in iCal format (.ics)' : 'Secret address in iCal format (.ics)')}</span>
+                      <input type="url" id="cal-gcal-url" class="cal-chip-input" value="${escapeHtml(d.icsUrl)}" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" autocomplete="off" />
+                    </label>
+                    <div class="cal-cls-grid2">
+                      <div class="cal-cls-field">
+                        <span>${escapeHtml(isVi ? 'Khoảng thời gian đồng bộ' : 'Sync Range')}</span>
+                        ${renderDkDropdown({
+                          id: 'cal-gcal-range-mode',
+                          value: d.syncRangeMode === 'custom' ? 'custom' : 'default',
+                          options: [
+                            { value: 'default', label: isVi ? 'Mặc định (180 ngày)' : 'Default (180 days)' },
+                            { value: 'custom', label: isVi ? 'Custom (chọn từ mốc ngày)' : 'Custom start date' }
+                          ],
+                          small: true,
+                          full: true
+                        })}
+                      </div>
+                      ${
+                        d.syncRangeMode === 'custom'
+                          ? `<label class="cal-cls-field">
+                              <span>${escapeHtml(isVi ? 'Đồng bộ từ ngày' : 'Sync from date')}</span>
+                              <input type="date" id="cal-gcal-from-date" class="cal-chip-input" value="${escapeHtml(d.syncFromDate || getTodayIso())}" />
+                            </label>`
+                          : '<div></div>'
+                      }
+                    </div>
+                  </div>`
+                : `<p class="cal-gcal-ro-hint">${escapeHtml(isVi ? 'Đã đạt tối đa 2 lịch Google Calendar.' : 'Maximum of 2 Google Calendar feeds reached.')}</p>`
+            }
+
+            ${gcalMeta.syncedAt ? `<div class="cal-gcal-sync-stat">${escapeHtml(isVi ? 'Lần đồng bộ gần nhất:' : 'Last synced:')} ${escapeHtml(formatGcalSyncedTime(gcalMeta.syncedAt))} (${gcalEvents.length} ${escapeHtml(isVi ? 'sự kiện' : 'events')})</div>` : ''}
+            ${modalState.error ? `<div class="cf-error">${escapeHtml(modalState.error)}</div>` : ''}
+
+            <div class="cal-modal-footer">
+              ${
+                feeds.length > 0
+                  ? `<button type="button" class="ctrl-btn" id="cal-gcal-modal-sync" ${gcalMeta.syncing ? 'disabled' : ''}>${escapeHtml(gcalMeta.syncing ? (isVi ? 'Đang đồng bộ...' : 'Syncing...') : (isVi ? 'Đồng bộ ngay' : 'Sync Now'))}</button>`
+                  : '<span></span>'
+              }
+              <div class="cal-modal-top-acts">
+                <button type="button" class="ctrl-btn" data-cal-close-modal>${escapeHtml(t('close'))}</button>
+                ${
+                  feeds.length < maxFeeds
+                    ? `<button type="button" class="ctrl-btn is-active" id="cal-gcal-save-btn" ${modalState.saving ? 'disabled' : ''}>${escapeHtml(modalState.saving ? (isVi ? 'Đang kết nối...' : 'Connecting...') : (isVi ? 'Kết nối & Đồng bộ' : 'Connect & Sync'))}</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modalRootEl.querySelectorAll('[data-cal-close-modal]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          if (e.target === el || el.tagName === 'BUTTON') closeModal();
+        });
+      });
+      modalRootEl.querySelector('#cal-gcal-label')?.addEventListener('input', (e) => {
+        d.label = e.target.value;
+      });
+      modalRootEl.querySelector('#cal-gcal-url')?.addEventListener('input', (e) => {
+        d.icsUrl = e.target.value;
+      });
+      bindDkDropdowns(modalRootEl, (ddId, val) => {
+        if (ddId === 'cal-gcal-range-mode') {
+          d.syncRangeMode = val === 'custom' ? 'custom' : 'default';
+          if (d.syncRangeMode === 'custom' && !d.syncFromDate) d.syncFromDate = getTodayIso();
+          renderModal();
+        }
+      });
+      modalRootEl.querySelector('#cal-gcal-from-date')?.addEventListener('change', (e) => {
+        d.syncFromDate = e.target.value || getTodayIso();
+      });
+      modalRootEl.querySelectorAll('[data-gcal-color]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          d.color = btn.dataset.gcalColor || '#0EA5E9';
+          renderModal();
+        });
+      });
+      modalRootEl.querySelector('#cal-gcal-modal-sync')?.addEventListener('click', () => {
+        handleOneClickGcalSync();
+      });
+      modalRootEl.querySelectorAll('[data-gcal-del-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const delId = btn.dataset.gcalDelId || '';
+          modalState.saving = true;
+          modalState.error = '';
+          renderModal();
+          try {
+            await deleteGcalConfig(delId);
+            await reloadGcalData();
+          } catch (err) {
+            modalState.error = err?.message || 'Cannot remove calendar feed.';
+          } finally {
+            if (modalState) modalState.saving = false;
+            renderModal();
+          }
+        });
+      });
+      modalRootEl.querySelector('#cal-gcal-save-btn')?.addEventListener('click', async () => {
+        modalState.saving = true;
+        modalState.error = '';
+        renderModal();
+        try {
+          const res = await saveGcalConfig(d);
+          gcalEvents = Array.isArray(res.events) ? res.events : [];
+          gcalMeta.syncedAt = res.syncedAt || '';
+          gcalMeta.count = Number(res.count || gcalEvents.length);
+          if (res.config) {
+            gcalMeta.configured = Boolean(res.config.configured);
+            gcalMeta.feeds = Array.isArray(res.config.feeds) ? res.config.feeds : [];
+          }
+          d.icsUrl = '';
+          closeModal();
+          render();
+        } catch (err) {
+          modalState.error = err?.message || 'Cannot connect Google Calendar.';
+          modalState.saving = false;
+          renderModal();
+        }
+      });
+      return;
+    }
+
     const { mode: mMode, kind, isPastLocked, classSaving, draft, classDraft, error, tagEditor, focusTarget } = modalState;
     modalState.focusTarget = null;
 
@@ -802,7 +1157,7 @@ export function mountCalendarView(
                   </label>
                   <label class="cal-cls-field">
                     <span>${escapeHtml(t('clsFieldSyllabus'))}</span>
-                    <input type="text" id="cal-cls-syllabus" class="cal-chip-input" maxlength="160" value="${escapeHtml(classDraft.syllabus)}" placeholder="Course Syllabus 32 lessons">
+                    <input type="text" id="cal-cls-syllabus" class="cal-chip-input" maxlength="160" value="${escapeHtml(classDraft.syllabus)}" placeholder="IELTS Foundation 32 buổi">
                   </label>
                   <label class="cal-cls-field">
                     <span>${escapeHtml(t('clsFieldStartDate'))}</span>
@@ -1622,7 +1977,11 @@ export function mountCalendarView(
     const rangeStart = firstCellIso < selectedDate ? firstCellIso : selectedDate;
     const rangeEnd = lastCellIso > selectedDate ? lastCellIso : selectedDate;
 
-    allItems = [...loadCalendarCombinedItems(lang), ...mapClassesToCalendarItems(syncedClasses, lang)];
+    allItems = [
+      ...loadCalendarCombinedItems(lang),
+      ...mapClassesToCalendarItems(syncedClasses, lang),
+      ...gcalEvents
+    ];
     const byDateMap = expandItemsByDateMap(allItems, rangeStart, rangeEnd);
 
     const monthNames = lang === 'en' ? MONTH_NAMES_EN : MONTH_NAMES_VI;
@@ -1663,6 +2022,29 @@ export function mountCalendarView(
                 title="${escapeHtml(selectedIsPast ? t('calPastNoAdd') : t('calAddBtn'))}"
               >${escapeHtml(t('calAddBtn'))}</button>
               <button type="button" class="cal-today-btn" data-cal-today>${escapeHtml(t('calToday'))}</button>
+              <div class="cal-gcal-group">
+                <button
+                  type="button"
+                  class="cal-gcal-btn ${gcalMeta.syncing ? 'is-syncing' : ''} ${gcalMeta.configured ? 'is-connected' : ''}"
+                  data-cal-gcal-main
+                  title="${escapeHtml(
+                    gcalMeta.configured
+                      ? (gcalMeta.syncedAt
+                          ? `${lang === 'vi' ? 'Đồng bộ Google Calendar (lần cuối' : '1-click Google Sync (last'} ${formatGcalSyncedTime(gcalMeta.syncedAt)}, ${gcalEvents.length} ${lang === 'vi' ? 'sự kiện' : 'events'})`
+                          : (lang === 'vi' ? '1-click đồng bộ Google Calendar' : '1-click sync Google Calendar'))
+                      : (lang === 'vi' ? 'Kết nối Google Calendar (chỉ đọc 1 chiều)' : 'Connect Google Calendar (one-way)')
+                  )}"
+                >
+                  ${SYNC_SVG}
+                  <span>${escapeHtml(gcalMeta.syncing ? (lang === 'vi' ? 'Đang sync...' : 'Syncing...') : 'Google Sync')}</span>
+                  ${gcalMeta.configured ? '<span class="cal-gcal-dot" aria-hidden="true"></span>' : ''}
+                </button>
+                ${
+                  gcalMeta.configured
+                    ? `<button type="button" class="cal-gcal-gear" data-cal-gcal-setup title="${escapeHtml(lang === 'vi' ? 'Cài đặt Google Calendar' : 'Google Calendar Settings')}" aria-label="Google Calendar Settings">${GEAR_SVG}</button>`
+                    : ''
+                }
+              </div>
               <button type="button" class="cal-circle-btn" data-cal-prev-month title="${escapeHtml(t('calPrevMonth'))}" aria-label="${escapeHtml(t('calPrevMonth'))}">${CHEV_LEFT_SVG}</button>
               <button type="button" class="cal-circle-btn" data-cal-next-month title="${escapeHtml(t('calNextMonth'))}" aria-label="${escapeHtml(t('calNextMonth'))}">${CHEV_RIGHT_SVG}</button>
               ${
@@ -1758,6 +2140,18 @@ export function mountCalendarView(
       openCreateModal(selectedDate);
     });
 
+    containerEl.querySelector('[data-cal-gcal-main]')?.addEventListener('click', () => {
+      if (gcalMeta.configured) {
+        handleOneClickGcalSync();
+      } else {
+        openGcalSetupModal();
+      }
+    });
+
+    containerEl.querySelector('[data-cal-gcal-setup]')?.addEventListener('click', () => {
+      openGcalSetupModal();
+    });
+
     containerEl.querySelectorAll('[data-cal-today]').forEach((btn) => {
       btn.addEventListener('click', () => jumpToday());
     });
@@ -1837,9 +2231,11 @@ export function mountCalendarView(
   window.addEventListener(CALENDAR_UPDATED_EVENT, handleExternalUpdate);
   window.addEventListener('dk-todos-updated', handleExternalUpdate);
   window.addEventListener(CLASSES_UPDATED_EVENT, reloadClasses);
+  window.addEventListener(GCAL_UPDATED_EVENT, reloadGcalData);
 
   render();
   reloadClasses();
+  reloadGcalData();
 
   return function unmountCalendarView() {
     unmounted = true;
@@ -1852,5 +2248,6 @@ export function mountCalendarView(
     window.removeEventListener(CALENDAR_UPDATED_EVENT, handleExternalUpdate);
     window.removeEventListener('dk-todos-updated', handleExternalUpdate);
     window.removeEventListener(CLASSES_UPDATED_EVENT, reloadClasses);
+    window.removeEventListener(GCAL_UPDATED_EVENT, reloadGcalData);
   };
 }

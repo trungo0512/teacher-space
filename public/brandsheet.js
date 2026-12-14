@@ -24,7 +24,7 @@
     });
   });
 
-  // 5-Palette Switcher (Light: Lucky Charm, 1, 2 | Dark: 3, 4)
+  // 5-Palette Switcher (Light: Du Kich, 1, 2 | Dark: 3, 4)
   const palettes = {
     brand: {
       note: 'LUCKY CHARM (LIGHT) · ROYAL BLUE + IMPACT RED',

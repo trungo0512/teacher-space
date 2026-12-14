@@ -116,9 +116,43 @@ export const VISUAL_BG_OVERLAY_COLORS = [
 
 export const VISUAL_BG_IMAGES = [
   { id: '', labelVi: 'Không dùng ảnh nền', labelEn: 'No custom background', url: '' },
-  { id: 'bg-warm-sand-2', labelVi: 'Cát Ấm', labelEn: 'Warm Sand', url: '/visual-bgs/bg-warm-sand-2.webp' },
   { id: 'bg-ocean-canvas', labelVi: 'Sơn dầu Biển Xanh', labelEn: 'Ocean Canvas', url: '/visual-bgs/bg-ocean-canvas.webp' },
-  { id: 'bg-leather-texture', labelVi: 'Vân Da Tối', labelEn: 'Leather Texture', url: '/visual-bgs/bg-leather-texture.webp' }
+  { id: 'bg-azure-brush', labelVi: 'Cọ Xanh Trắng', labelEn: 'Azure Brush', url: '/visual-bgs/bg-azure-brush.webp' },
+  { id: 'bg-frosted-glass', labelVi: 'Kính Mờ Sương', labelEn: 'Frosted Glass', url: '/visual-bgs/bg-frosted-glass.webp' },
+  { id: 'bg-cyan-prism', labelVi: 'Kính Sáng Xanh', labelEn: 'Cyan Prism', url: '/visual-bgs/bg-cyan-prism.webp' },
+  { id: 'bg-abstract-blue', labelVi: 'Xanh Trừu Tượng', labelEn: 'Abstract Blue', url: '/visual-bgs/bg-abstract-blue.webp' },
+  { id: 'bg-abstract-horizon', labelVi: 'Chân Trời Trừu Tượng', labelEn: 'Abstract Horizon', url: '/visual-bgs/bg-abstract-horizon.webp' },
+  { id: 'bg-ocean-wave', labelVi: 'Sóng Biển', labelEn: 'Ocean Wave', url: '/visual-bgs/bg-ocean-wave.webp' },
+  { id: 'bg-mucha-soft-blue', labelVi: 'Xanh Phấn Mucha', labelEn: 'Mucha Soft Blue', url: '/visual-bgs/bg-mucha-soft-blue.webp' },
+  { id: 'bg-leather-texture', labelVi: 'Vân Da Tối', labelEn: 'Leather Texture', url: '/visual-bgs/bg-leather-texture.webp' },
+  { id: 'bg-aqua-silk', labelVi: 'Xanh Ngọc', labelEn: 'Aqua Silk', url: '/visual-bgs/bg-aqua-silk.webp' },
+  { id: 'bg-aqua-silk-2', labelVi: 'Xanh Ngọc 2', labelEn: 'Aqua Silk 2', url: '/visual-bgs/bg-aqua-silk-2.webp' },
+  { id: 'bg-aqua-silk-3', labelVi: 'Xanh Ngọc 3', labelEn: 'Aqua Silk 3', url: '/visual-bgs/bg-aqua-silk-3.webp' },
+  { id: 'bg-aqua-silk-4', labelVi: 'Xanh Ngọc 4', labelEn: 'Aqua Silk 4', url: '/visual-bgs/bg-aqua-silk-4.webp' },
+  { id: 'bg-aqua-silk-5', labelVi: 'Xanh Ngọc 5', labelEn: 'Aqua Silk 5', url: '/visual-bgs/bg-aqua-silk-5.webp' },
+  { id: 'bg-aqua-silk-6', labelVi: 'Xanh Ngọc 6', labelEn: 'Aqua Silk 6', url: '/visual-bgs/bg-aqua-silk-6.webp' },
+  { id: 'bg-aqua-silk-7', labelVi: 'Xanh Ngọc 7', labelEn: 'Aqua Silk 7', url: '/visual-bgs/bg-aqua-silk-7.webp' },
+  { id: 'bg-aqua-silk-8', labelVi: 'Xanh Ngọc 8', labelEn: 'Aqua Silk 8', url: '/visual-bgs/bg-aqua-silk-8.webp' },
+  { id: 'bg-aqua-silk-9', labelVi: 'Xanh Ngọc 9', labelEn: 'Aqua Silk 9', url: '/visual-bgs/bg-aqua-silk-9.webp' },
+  { id: 'bg-aqua-silk-10', labelVi: 'Xanh Ngọc 10', labelEn: 'Aqua Silk 10', url: '/visual-bgs/bg-aqua-silk-10.webp' },
+  { id: 'bg-cobalt-wash', labelVi: 'Xanh Coban', labelEn: 'Cobalt Wash', url: '/visual-bgs/bg-cobalt-wash.webp' },
+  { id: 'bg-cobalt-wash-2', labelVi: 'Xanh Coban 2', labelEn: 'Cobalt Wash 2', url: '/visual-bgs/bg-cobalt-wash-2.webp' },
+  { id: 'bg-cobalt-wash-3', labelVi: 'Xanh Coban 3', labelEn: 'Cobalt Wash 3', url: '/visual-bgs/bg-cobalt-wash-3.webp' },
+  { id: 'bg-cobalt-wash-4', labelVi: 'Xanh Coban 4', labelEn: 'Cobalt Wash 4', url: '/visual-bgs/bg-cobalt-wash-4.webp' },
+  { id: 'bg-cobalt-wash-5', labelVi: 'Xanh Coban 5', labelEn: 'Cobalt Wash 5', url: '/visual-bgs/bg-cobalt-wash-5.webp' },
+  { id: 'bg-deep-teal', labelVi: 'Xanh Mòng Két', labelEn: 'Deep Teal', url: '/visual-bgs/bg-deep-teal.webp' },
+  { id: 'bg-sage-mist', labelVi: 'Xanh Xô Thơm', labelEn: 'Sage Mist', url: '/visual-bgs/bg-sage-mist.webp' },
+  { id: 'bg-sage-mist-2', labelVi: 'Xanh Xô Thơm 2', labelEn: 'Sage Mist 2', url: '/visual-bgs/bg-sage-mist-2.webp' },
+  { id: 'bg-forest-moss', labelVi: 'Xanh Rêu', labelEn: 'Forest Moss', url: '/visual-bgs/bg-forest-moss.webp' },
+  { id: 'bg-warm-sand', labelVi: 'Cát Ấm', labelEn: 'Warm Sand', url: '/visual-bgs/bg-warm-sand.webp' },
+  { id: 'bg-warm-sand-2', labelVi: 'Cát Ấm 2', labelEn: 'Warm Sand 2', url: '/visual-bgs/bg-warm-sand-2.webp' },
+  { id: 'bg-warm-sand-3', labelVi: 'Cát Ấm 3', labelEn: 'Warm Sand 3', url: '/visual-bgs/bg-warm-sand-3.webp' },
+  { id: 'bg-warm-sand-4', labelVi: 'Cát Ấm 4', labelEn: 'Warm Sand 4', url: '/visual-bgs/bg-warm-sand-4.webp' },
+  { id: 'bg-golden-glow', labelVi: 'Nắng Vàng', labelEn: 'Golden Glow', url: '/visual-bgs/bg-golden-glow.webp' },
+  { id: 'bg-golden-glow-2', labelVi: 'Nắng Vàng 2', labelEn: 'Golden Glow 2', url: '/visual-bgs/bg-golden-glow-2.webp' },
+  { id: 'bg-terracotta-wash', labelVi: 'Đất Nung', labelEn: 'Terracotta Wash', url: '/visual-bgs/bg-terracotta-wash.webp' },
+  { id: 'bg-terracotta-wash-2', labelVi: 'Đất Nung 2', labelEn: 'Terracotta Wash 2', url: '/visual-bgs/bg-terracotta-wash-2.webp' },
+  { id: 'bg-crimson-dusk', labelVi: 'Đỏ Đô', labelEn: 'Crimson Dusk', url: '/visual-bgs/bg-crimson-dusk.webp' }
 ];
 
 export const VISUAL_BG_IMAGE_BY_ID = Object.fromEntries(VISUAL_BG_IMAGES.map((b) => [b.id, b]));
@@ -632,7 +666,7 @@ export function createDefaultCanvasData(templateId) {
     case 'event-list':
       return {
         userName: 'Alex Nguyen',
-        userRole: 'Study Mentor',
+        userRole: 'IELTS Mentor',
         initials: 'AN',
         headerTitle: 'Upcoming Sessions',
         filterLabel: 'All',
@@ -724,7 +758,7 @@ export function createDefaultCanvasData(templateId) {
         initials: 'LN',
         rating: 5,
         quote: '"I have tried several IELTS classes before, but this system feels completely different in clarity. Every lesson is practical, the feedback is direct, and my Speaking confidence jumped within the first month."',
-        footerUrl: 'teacherspace.studio'
+        footerUrl: 'teacher-space.local'
       };
     case 'testimonial-echo':
       return {

@@ -229,7 +229,7 @@ const FORMULA_EXAMPLES = [
 ];
 
 function isDarkModeActive() {
-  const palette = document.documentElement.dataset.palette || 'lucky-charm';
+  const palette = document.documentElement.dataset.palette || 'du-kich';
   return palette === '3' || palette === '4';
 }
 
