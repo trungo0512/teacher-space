@@ -1,10 +1,11 @@
 /**
- * Calendar Data Store & Pure Date Engine (Teacher Space)
+ * Calendar Data Store & Pure Date Engine (Du Kich Teacher Space)
  * Week always starts on Monday (Mon - Sun).
  * Supports Light & Dark palettes, Google Calendar-style Event & To-Do Recurrence,
  * customizable Event Tags & To-Do Priority metadata, and strict past-date rules.
  */
 
+import { tuitionGroups } from './tuition.js';
 import { addTodo, deleteTodo, loadTodos, updateTodo } from './todos.js';
 
 const STORAGE_CALENDAR_EVENTS_KEY = 'dk_teacher_calendar_events_v1';
@@ -263,6 +264,13 @@ export function updatePriorityMeta(priorityId, patch = {}, lang = 'vi') {
 }
 
 export function resolveTagMeta(item = {}, lang = 'vi') {
+  if (item?.source === 'tuition') {
+    return {
+      id: 'tuition',
+      label: item.overdue ? (lang === 'vi' ? 'Quá hạn' : 'Overdue') : (lang === 'vi' ? 'Học phí' : 'Tuition'),
+      color: item.overdue ? '#DC2626' : '#D97706'
+    };
+  }
   if (item && item.source === 'gcal') {
     return {
       id: 'gcal',
@@ -1138,4 +1146,20 @@ export function mapClassesToCalendarItems(classesList = [], lang = 'vi') {
     });
   }
   return out;
+}
+
+export function mapTuitionToCalendarItems(classes, tuition, lang = 'vi') {
+  const vi = lang === 'vi';
+  return tuitionGroups(classes, tuition).map(group => {
+    const { classId, classCode, className, periodLabel, dueDate, overdue, studentCount, totalAmount } = group;
+    const amount = totalAmount.toLocaleString(vi ? 'vi-VN' : 'en-US') + ' ₫';
+    const pending = vi ? studentCount + ' học viên chưa đóng' : studentCount + ' unpaid';
+    return {
+      id: 'tuition-' + JSON.stringify([classId, periodLabel, dueDate]),
+      source: 'tuition', classId, overdue, studentCount, totalAmount,
+      date: dueDate, endDate: dueDate, allDay: true, repeat: 'none', startTime: '', endTime: '',
+      title: [vi ? 'Học phí' : 'Tuition', classCode || className, periodLabel, pending, amount].join(' · '),
+      note: classCode ? className : ''
+    };
+  });
 }

@@ -1,3 +1,4 @@
+import { tuitionStatus, tuitionToday } from './tuition.js';
 import { dkFetch } from './apiClient.js';
 
 export const SCORE_SKILL_PRESETS = [
@@ -141,6 +142,7 @@ export function formatCurrencyCompact(amount) {
 export function computeTuitionStats(records = []) {
   const list = Array.isArray(records) ? records : [];
   let paidCount = 0;
+  const today = tuitionToday();
   let unpaidCount = 0;
   let overdueCount = 0;
   let paidAmount = 0;
@@ -152,7 +154,7 @@ export function computeTuitionStats(records = []) {
     if (r.status === 'paid') {
       paidCount += 1;
       paidAmount += amt;
-    } else if (r.status === 'overdue') {
+    } else if (tuitionStatus(r, today) === 'overdue') {
       overdueCount += 1;
     } else {
       unpaidCount += 1;
@@ -372,8 +374,11 @@ export async function deleteAttendanceItem(id) {
   };
 }
 
-export async function saveTuitionItem(payload) {
-  const resp = await dkFetch('/@api/tuition', {
+export const saveTuitionBatch = payload => postTuition('/@api/tuition/batch', payload);
+export const saveTuitionItem = payload => postTuition('/@api/tuition', payload);
+
+async function postTuition(url, payload) {
+  const resp = await dkFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {})
@@ -382,14 +387,7 @@ export async function saveTuitionItem(payload) {
   if (!resp.ok || !data.ok) {
     throw new Error(data.error || 'Cannot save tuition record.');
   }
-  return {
-    item: data.item,
-    classes: Array.isArray(data.classes) ? data.classes : [],
-    students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : [],
-    attendance: Array.isArray(data.attendance) ? data.attendance : [],
-    tuition: Array.isArray(data.tuition) ? data.tuition : []
-  };
+  return data;
 }
 
 export async function updateTuitionStatusItem(id, status) {

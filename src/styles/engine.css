@@ -17637,6 +17637,19 @@ html[data-palette="4"] .cls-status-pill.is-completed {
   font-weight: 700;
 }
 
+.cls-drawer-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.cls-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
 .cls-drawer-form {
   padding: 20px 22px 22px;
   overflow-y: auto;
@@ -18586,11 +18599,20 @@ html[data-palette="4"] .dk-dd-options {
   border: 1px solid var(--paper-border);
   background: var(--paper);
   color: var(--ink-secondary);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cls-row.is-clickable-acc {
+  cursor: pointer;
+}
+
+.cls-row.is-clickable-acc:hover td {
+  background: color-mix(in srgb, var(--ink-primary) 3%, transparent);
 }
 
 .cls-see-more-btn svg {
@@ -18757,6 +18779,7 @@ html[data-palette="4"] .dk-dd-options {
   border: 1px solid var(--paper-border);
   background: var(--paper);
   color: var(--ink-secondary);
+  font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -18791,17 +18814,48 @@ html[data-palette="4"] .dk-dd-options {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 186px;
+  overflow-y: auto;
 }
 
 .cls-acc-hist-item {
   display: grid;
-  grid-template-columns: 88px auto auto minmax(0, 1fr) 26px;
+  grid-template-columns: 88px 156px 176px minmax(0, 1fr) 26px;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px;
+  min-height: 33px;
+  padding: 5px 10px;
   border-radius: 7px;
   background: var(--paper-elevated);
   border: 1px solid var(--paper-border);
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.cls-acc-hist-stat {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cls-acc-hist-k {
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.cls-acc-hist-v {
+  font-weight: 600;
+}
+
+.cls-acc-hist-v.is-ok {
+  color: #0F766E;
+}
+
+.cls-acc-hist-v.is-warn {
+  color: #B45309;
+}
+
+.cls-acc-hist-v.is-bad {
+  color: #B91C1C;
 }
 
 .cls-acc-hist-date {
@@ -18825,17 +18879,16 @@ html[data-palette="4"] .dk-dd-options {
   gap: 8px;
   max-height: 380px;
   overflow-y: auto;
-  padding-right: 2px;
 }
 
 .cls-att-batch-row {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 9px;
   border: 1px solid var(--paper-border);
   background: var(--paper-elevated);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .cls-att-batch-head strong {
@@ -18849,11 +18902,24 @@ html[data-palette="4"] .dk-dd-options {
   gap: 6px;
 }
 
-.cls-att-ctl-grp {
-  display: flex;
+.cls-att-batch-cols .cls-att-ctl-grp {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+}
+
+.cls-att-batch-cols .cls-seg-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.cls-att-batch-cols .cls-seg-btn {
+  width: 100%;
+  text-align: center;
+  padding: 5px 8px;
 }
 
 .cls-subtabs {
@@ -18865,6 +18931,7 @@ html[data-palette="4"] .dk-dd-options {
   border: 1px solid var(--paper-border);
   background: var(--paper-elevated);
   align-self: flex-start;
+  font-family: var(--font-sans);
 }
 
 .cls-subtab-btn {
@@ -18876,6 +18943,7 @@ html[data-palette="4"] .dk-dd-options {
   border: none;
   background: transparent;
   color: var(--ink-secondary);
+  font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -18896,23 +18964,23 @@ html[data-palette="4"] .dk-dd-options {
 
 .cls-tuition-form {
   display: grid;
-  grid-template-columns: minmax(150px, 1.2fr) minmax(120px, 1fr) 125px 110px 115px auto;
+  grid-template-columns: minmax(150px, 1.2fr) minmax(115px, 1fr) 115px 136px 130px auto;
   gap: 8px;
   align-items: center;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--paper-border);
   background: var(--paper-elevated);
+  overflow: visible;
 }
 
 @media (max-width: 960px) {
   .cls-tuition-form {
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   }
 }
 
-.cls-tuition-form input,
-.cls-native-select {
+.cls-tuition-form input {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--paper-border);
@@ -18920,12 +18988,48 @@ html[data-palette="4"] .dk-dd-options {
   color: var(--ink-primary);
   border-radius: 7px;
   padding: 6px 9px;
+  min-height: 32px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+.cls-tuition-form .cls-date-input-box input {
+  padding-right: 32px;
+  font-family: var(--font-mono);
+}
+
+.cls-tuition-form .dk-dd-selected {
+  padding: 6px 10px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  min-height: 32px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid var(--paper-border);
+  background: var(--paper);
+}
+
+.cls-tuition-form .dk-dd-option {
+  font-family: var(--font-sans);
   font-size: 12.5px;
 }
 
 .cls-mono-cell {
   font-family: var(--font-mono);
   font-size: 12.5px;
+}
+
+body:has(.cls-shell),
+.cls-shell,
+.cls-shell * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+body:has(.cls-shell)::-webkit-scrollbar,
+.cls-shell::-webkit-scrollbar,
+.cls-shell *::-webkit-scrollbar {
+  display: none;
 }
 
 

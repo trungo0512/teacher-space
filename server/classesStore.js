@@ -1,3 +1,4 @@
+import { periodKey } from '../src/lib/tuition.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -546,6 +547,36 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     return { ok: true, classes, students, scores, attendance: nextAttendance, tuition };
   };
 
+  const saveTuitionBatch = (payload = {}) => {
+    const data = getAll();
+    const classId = cleanStr(payload.classId, 40);
+    const cls = data.classes.find(c => c.id === classId);
+    if (!cls) return { ok: false, error: 'Selected class not found.' };
+    const periodLabel = cleanStr(payload.periodLabel, 80);
+    if (!periodLabel) return { ok: false, error: 'Billing period is required.' };
+    const amount = cleanMoney(payload.amount ?? cls.feeAmount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Invalid tuition amount.' };
+    const dueDate = cleanDate(payload.dueDate);
+    if (payload.dueDate && !dueDate) return { ok: false, error: 'Invalid due date.' };
+
+    const key = periodKey(periodLabel);
+    const billed = new Set(data.tuition
+      .filter(row => row.classId === classId && periodKey(row.periodLabel) === key)
+      .map(row => row.studentId));
+    const members = data.students.filter(s => Array.isArray(s.classIds) && s.classIds.includes(classId));
+    const now = new Date().toISOString();
+    const items = members.filter(s => !billed.has(s.id)).map(s => ({
+      id: 'tui_' + crypto.randomBytes(5).toString('hex'), classId,
+      studentId: s.id, studentName: s.name, periodLabel, amount, dueDate,
+      status: 'unpaid', paidDate: '', note: '', createdAt: now, updatedAt: now
+    }));
+    if (items.length) {
+      data.tuition = [...items, ...data.tuition];
+      writeJsonAtomic(tuitionPath, data.tuition);
+    }
+    return { ok: true, ...data, created: items.length, skipped: members.length - items.length };
+  };
+
   const saveTuition = (payload = {}) => {
     const { classes, students, scores, attendance, tuition } = getAll();
     const validClassIds = new Set(classes.map((c) => c.id));
@@ -650,6 +681,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     saveAttendanceBatch,
     deleteAttendance,
     saveTuition,
+    saveTuitionBatch,
     updateTuitionStatus,
     deleteTuition,
     classesPath,

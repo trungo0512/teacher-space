@@ -1,3 +1,4 @@
+import { tuitionGroups, tuitionStatus } from '../src/lib/tuition.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClassesStore } from './classesStore.js';
@@ -258,7 +259,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       mutating: false,
       statusVi: 'Dang xem lich day va danh sach cong viec...',
       statusEn: 'Checking schedule and to-do tasks...',
-      description: 'Get today Ho Chi Minh date/time, today scheduled classes, teacher to-do tasks (due today, due this week, overdue, pending), and counts of classes, students, decks, notes, quizzes.',
+      description: 'Get today Ho Chi Minh date/time, today scheduled classes, teacher to-do tasks (due today, due this week, overdue, pending), and counts of classes, students, decks, notes, quizzes. Include overdue and upcoming tuition reminders in daily briefings when present. Use get_class_tuition for details.',
       parameters: {
         type: 'object',
         properties: {},
@@ -266,7 +267,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       },
       async execute(_args = {}, ctx = {}) {
         const now = computeHcmcNow();
-        const { classes, students, scores } = classesStore.getAll();
+        const { classes, students, scores, tuition } = classesStore.getAll();
         const decks = scanDecksOnDisk(decksRoot);
         const notes = scanNotesOnDisk(notesRoot);
         const quizzes = listQuizzes(quizzesRoot);
@@ -335,8 +336,21 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
           }
         } catch {}
 
+        const bills = tuitionGroups(classes, tuition, now.iso);
+        const summarizeBills = groups => ({
+          groupCount: groups.length,
+          totalAmount: groups.reduce((sum, g) => sum + g.totalAmount, 0),
+          groups: groups.slice(0, 3).map(g => ({
+            class: g.classCode || g.className, period: g.periodLabel,
+            dueDate: g.dueDate, studentCount: g.studentCount, amount: g.totalAmount
+          }))
+        });
+        const tuitionDueSoon = summarizeBills(bills.filter(g => !g.overdue && g.dueDate <= weekEndIso));
+        const tuitionOverdue = summarizeBills(bills.filter(g => g.overdue));
         return capResult({
           now,
+          tuitionDueSoon,
+          tuitionOverdue,
           weekWindow: { start: now.iso, end: weekEndIso },
           counts: {
             activeClasses: active,
@@ -665,6 +679,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
         const stuById = new Map(students.map((s) => [s.id, s]));
 
         const matched = [];
+        const today = computeHcmcNow().iso;
         for (const row of tuition) {
           if (!row || typeof row !== 'object') continue;
           const cls = clsById.get(row.classId);
@@ -672,7 +687,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
           const cCode = cleanStr(cls?.code || '', 20);
           const cName = cleanStr(cls?.name || '', 60);
           const sName = cleanStr(stu?.name || row.studentName || row.studentId, 60);
-          const rowStatus = cleanStr(row.status || 'unpaid', 20).toLowerCase();
+          const rowStatus = tuitionStatus(row, today);
           if (clsNeedle && !`${cCode} ${cName}`.toLowerCase().includes(clsNeedle)) continue;
           if (stuNeedle && !sName.toLowerCase().includes(stuNeedle)) continue;
           if (statusFilter !== 'all' && rowStatus !== statusFilter) continue;

@@ -354,6 +354,7 @@ function route() {
         if (mountedKey !== token) return;
         cleanupCurrent = mountClassesPresenter(appRoot, {
           initialClassId: classId || '',
+          initialTuition: Boolean(classId) && new URLSearchParams(window.location.search).get('tab') === 'tuition',
           onBackToLauncher: () => navigateBackToLibrary('dashboard'),
           onSelectClassUrl: (cid) => {
             const q = cid ? `?classes=1&class=${encodeURIComponent(cid)}` : '?classes=1';

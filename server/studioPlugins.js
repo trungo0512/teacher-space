@@ -4083,7 +4083,7 @@ function classesApiPlugin() {
           urlPath !== '/@api/scores/batch' &&
           urlPath !== '/@api/attendance' &&
           urlPath !== '/@api/attendance/batch' &&
-          urlPath !== '/@api/tuition'
+          urlPath !== '/@api/tuition' && urlPath !== '/@api/tuition/batch'
         ) {
           return next();
         }
@@ -4275,10 +4275,15 @@ function classesApiPlugin() {
           return;
         }
 
-        if (urlPath === '/@api/tuition' && req.method === 'POST') {
+        if (['/@api/tuition', '/@api/tuition/batch'].includes(urlPath) && req.method === 'POST') {
           if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
           readBoundedJson(req, res, (payload) => {
             try {
+              if (urlPath === '/@api/tuition/batch') {
+                const batch = store.saveTuitionBatch(payload);
+                if (!batch.ok) return sendJsonError(res, 400, batch.error);
+                return sendJsonOk(res, batch);
+              }
               const result = store.saveTuition(payload);
               if (!result.ok) {
                 sendJsonError(res, 400, result.error);

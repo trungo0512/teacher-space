@@ -19,6 +19,7 @@ import {
   loadCalendarCombinedItems,
   loadCalendarTags,
   loadPriorityMeta,
+  mapTuitionToCalendarItems,
   mapClassesToCalendarItems,
   parseIsoDate,
   resolveTagMeta,
@@ -175,6 +176,7 @@ export function mountCalendarView(
   };
 
   let syncedClasses = [];
+  let syncedTuition = [];
   let gcalEvents = [];
   let gcalMeta = {
     configured: false,
@@ -283,8 +285,9 @@ export function mountCalendarView(
 
   const reloadClasses = () => {
     fetchClassesData()
-      .then(({ classes }) => {
+      .then(({ classes, tuition }) => {
         if (unmounted) return;
+        syncedTuition = Array.isArray(tuition) ? tuition : [];
         syncedClasses = Array.isArray(classes) ? classes : [];
         render();
       })
@@ -413,6 +416,12 @@ export function mountCalendarView(
   function openEditModal(item) {
     if (!item) return;
     hidePopover();
+    if (item.source === 'tuition') {
+      const query = new URLSearchParams({ classes: '1', class: item.classId, tab: 'tuition' });
+      window.history.pushState(null, '', '?' + query);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      return;
+    }
     if (item.source === 'gcal') {
       modalState = {
         mode: 'view',
@@ -1153,7 +1162,7 @@ export function mountCalendarView(
                   </label>
                   <label class="cal-cls-field">
                     <span>${escapeHtml(t('clsFieldTeacher'))}</span>
-                    <input type="text" id="cal-cls-teacher" class="cal-chip-input" maxlength="100" value="${escapeHtml(classDraft.teacher)}" placeholder="Mr. Alex / Ms. Lan">
+                    <input type="text" id="cal-cls-teacher" class="cal-chip-input" maxlength="100" value="${escapeHtml(classDraft.teacher)}" placeholder="Thầy Trung / Ms. Lan">
                   </label>
                   <label class="cal-cls-field">
                     <span>${escapeHtml(t('clsFieldSyllabus'))}</span>
@@ -1980,6 +1989,7 @@ export function mountCalendarView(
     allItems = [
       ...loadCalendarCombinedItems(lang),
       ...mapClassesToCalendarItems(syncedClasses, lang),
+      ...mapTuitionToCalendarItems(syncedClasses, syncedTuition, lang),
       ...gcalEvents
     ];
     const byDateMap = expandItemsByDateMap(allItems, rangeStart, rangeEnd);
