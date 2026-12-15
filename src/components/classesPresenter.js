@@ -2,21 +2,32 @@ import { escapeHtml } from '../lib/markdown.js';
 import { getLang, onLangChange, renderLangToggleButton, t, toggleLang } from '../lib/i18n.js';
 import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
 import {
+  ATTENDANCE_STATUS_OPTIONS,
   DAY_OPTIONS,
+  HOMEWORK_STATUS_OPTIONS,
   SCORE_SKILL_PRESETS,
   TIME_OPTIONS_AMPM,
+  computeAttendanceHomeworkStats,
   computeClassStatus,
+  computeTuitionStats,
+  deleteAttendanceItem,
   deleteClassItem,
   deleteScoreItem,
   deleteStudentItem,
+  deleteTuitionItem,
   fetchClassesData,
+  formatCurrencyCompact,
   formatDisplayDate,
   formatTimeSlots,
   parseDisplayDateToIso,
+  saveAttendanceBatch,
+  saveAttendanceItem,
   saveClassItem,
   saveScoreItem,
   saveScoresBatch,
-  saveStudentItem
+  saveStudentItem,
+  saveTuitionItem,
+  updateTuitionStatusItem
 } from '../lib/classes.js';
 
 const CLS_SVG = {
@@ -24,6 +35,10 @@ const CLS_SVG = {
   chevronRight: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.8 10.2 8 6 12.2"/></svg>',
   chevronLeft: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.8 5.8 8 10 12.2"/></svg>',
   chevronDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>',
+  chevronUp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 9.8 8 6l3.8 3.8"/></svg>',
+  checkCircle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="m5.6 8.1 1.6 1.6 3.3-3.4"/></svg>',
+  clipboardCheck: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="2.8" width="9.6" height="11" rx="1.6"/><path d="M6 2.8v-.4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.4M5.8 8.6l1.5 1.5 3-3"/></svg>',
+  wallet: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3.5" width="11.6" height="9" rx="1.6"/><path d="M2.2 6.5h11.6M10.4 9.5h1.6"/></svg>',
   refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7.8A5 5 0 1 1 11.4 4.2"/><path d="M11.8 2.4v2.4H9.4"/></svg>',
   search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 13.5 13.5"/></svg>',
   filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 3.4h11.6L9.6 8.3v4.1l-3.2 1.2V8.3L2.2 3.4Z"/></svg>',
@@ -81,6 +96,8 @@ function createDefaultClassDraft() {
     startDate: '',
     endDate: '',
     timeSlots: [{ days: [], startTime: '', endTime: '' }],
+    feeAmount: '',
+    feeCycle: 'monthly',
     note: '',
     archived: false
   };
@@ -104,13 +121,22 @@ export function mountClassesPresenter(
   { initialClassId = '', onBackToLauncher, onSelectClassUrl, apolloCopilot = null } = {}
 ) {
   document.body.className = 'paper-grid mode-classes';
-  document.title = `${t('clsTitle')} - Teacher Space`;
+  document.title = `${t('clsTitle')} - IELTS Du Kich`;
   let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
 
   let classes = [];
   let students = [];
   let scores = [];
+  let attendance = [];
+  let tuition = [];
+  let classDetailSubTab = 'students'; // 'students' | 'tuition'
+  let tuitionFormDraft = { studentId: '', periodLabel: '', amount: '', dueDate: '', status: 'unpaid' };
+  let tuitionBusy = false;
+  let expandedStudentId = '';
+  let inlineLogDraft = { date: todayDisplayDate(), attendance: 'on_time', homework: 'on_time', note: '' };
+  let inlineLogBusy = false;
+  let attBatchDraft = { classId: '', date: todayDisplayDate(), rows: {} };
   let loading = true;
   let loadError = '';
 
@@ -462,6 +488,8 @@ export function mountClassesPresenter(
                 endTime: s.endTime || ''
               }))
             : [{ days: [], startTime: '', endTime: '' }],
+        feeAmount: cls.feeAmount ? String(cls.feeAmount) : '',
+        feeCycle: cls.feeCycle || 'monthly',
         note: cls.note || '',
         archived: Boolean(cls.archived)
       };
@@ -505,6 +533,61 @@ export function mountClassesPresenter(
     drawerBusy = false;
     render();
     rootEl.querySelector('#cls-enroll-search')?.focus();
+  }
+
+  function seedBatchAttendanceRows(classId, displayDate) {
+    const dateIso = parseDisplayDateToIso(displayDate) || '';
+    const existingByStu = new Map();
+    for (const rec of attendance) {
+      if (rec.classId === classId && rec.date === dateIso) {
+        existingByStu.set(rec.studentId, rec);
+      }
+    }
+    const rows = {};
+    for (const st of students) {
+      if (!Array.isArray(st.classIds) || !st.classIds.includes(classId)) continue;
+      const ex = existingByStu.get(st.id);
+      rows[st.id] = {
+        attendance: ex?.attendance || 'on_time',
+        homework: ex?.homework || 'on_time',
+        note: ex?.note || ''
+      };
+    }
+    return rows;
+  }
+
+  function openAttendanceDrawer(cls) {
+    if (!cls) return;
+    filterOpen = false;
+    clearDrawerSubPopups();
+    activeDrawer = 'attendance';
+    drawerError = '';
+    drawerBusy = false;
+    const date = todayDisplayDate();
+    attBatchDraft = {
+      classId: cls.id,
+      date,
+      rows: seedBatchAttendanceRows(cls.id, date)
+    };
+    render();
+  }
+
+  function attStatusLabel(status) {
+    if (status === 'late') return t('clsAttLate');
+    if (status === 'absent') return t('clsAttAbsent');
+    return t('clsAttOnTime');
+  }
+
+  function hwStatusLabel(status) {
+    if (status === 'late') return t('clsHwLate');
+    if (status === 'unsubmitted') return t('clsHwUnsubmitted');
+    return t('clsHwOnTime');
+  }
+
+  function statusToneClass(status) {
+    if (status === 'on_time') return 'is-ok';
+    if (status === 'late') return 'is-warn';
+    return 'is-bad';
   }
 
   function openScoreDrawer(scoreRec = null, { preClassId = '' } = {}) {
@@ -736,7 +819,7 @@ export function mountClassesPresenter(
             </div>
             <label class="cls-field">
               <span>${escapeHtml(t('clsFieldTeacher'))}</span>
-              <input type="text" id="cls-form-teacher" name="teacher" autocomplete="off" maxlength="100" value="${escapeHtml(classDraft.teacher)}" placeholder="Mr. Alex / Ms. Lan">
+              <input type="text" id="cls-form-teacher" name="teacher" autocomplete="off" maxlength="100" value="${escapeHtml(classDraft.teacher)}" placeholder="Thầy Trung / Ms. Lan">
             </label>
           </div>
           <div class="cls-field cls-suggest-wrap">
@@ -822,6 +905,21 @@ export function mountClassesPresenter(
             <label class="cls-field">
               <span>${escapeHtml(t('clsFieldRoom'))}</span>
               <input type="text" id="cls-form-room" name="room" autocomplete="off" maxlength="80" value="${escapeHtml(classDraft.room)}" placeholder="P.204 / Zoom">
+            </label>
+          </div>
+
+          <div class="cls-form-row-2">
+            <label class="cls-field">
+              <span>${escapeHtml(t('clsFeeAmount'))}</span>
+              <input type="number" id="cls-form-fee" name="feeAmount" min="0" step="1000" value="${escapeHtml(classDraft.feeAmount)}" placeholder="3500000">
+            </label>
+            <label class="cls-field">
+              <span>${escapeHtml(t('clsFeeCycle'))}</span>
+              <select id="cls-form-fee-cycle" class="cls-native-select">
+                <option value="monthly" ${classDraft.feeCycle === 'monthly' ? 'selected' : ''}>${escapeHtml(t('clsCycleMonthly'))}</option>
+                <option value="session" ${classDraft.feeCycle === 'session' ? 'selected' : ''}>${escapeHtml(t('clsCycleSession'))}</option>
+                <option value="course" ${classDraft.feeCycle === 'course' ? 'selected' : ''}>${escapeHtml(t('clsCycleCourse'))}</option>
+              </select>
             </label>
           </div>
         </div>
@@ -1224,7 +1322,174 @@ export function mountClassesPresenter(
     else if (activeDrawer === 'student') panel.innerHTML = renderStudentDrawerBody();
     else if (activeDrawer === 'enroll') panel.innerHTML = renderEnrollDrawerBody();
     else if (activeDrawer === 'score') panel.innerHTML = renderScoreDrawerBody();
+    else if (activeDrawer === 'attendance') panel.innerHTML = renderAttendanceDrawerBody();
     bindDrawerEvents();
+  }
+
+  function renderAttendanceDrawerBody() {
+    const cls = classes.find((c) => c.id === attBatchDraft.classId);
+    const enrolled = cls
+      ? students.filter((st) => Array.isArray(st.classIds) && st.classIds.includes(cls.id))
+      : [];
+    return `
+      <form class="cls-drawer-form" id="cls-att-batch-form">
+        <div class="cls-drawer-head">
+          <div>
+            <h3>${escapeHtml(t('clsAttDrawerTitle'))}</h3>
+            ${cls ? `<p class="cls-drawer-sub">${escapeHtml(cls.name)} (@${escapeHtml(cls.code || 'CLS')})</p>` : ''}
+          </div>
+          <button type="button" class="cls-icon-ghost" data-drawer-close aria-label="Close">
+            ${CLS_SVG.close}
+          </button>
+        </div>
+
+        <div class="cls-drawer-body">
+          <div class="cls-field cls-field-date">
+            <span>${escapeHtml(t('clsFieldDate'))}</span>
+            <div class="cls-date-wrap">
+              <input type="text" id="cls-att-batch-date" maxlength="10" value="${escapeHtml(attBatchDraft.date)}" placeholder="dd/mm/yyyy">
+              <button type="button" class="cls-date-cal-btn" data-open-cal="att-batch" aria-label="Pick date">${CLS_SVG.calendar}</button>
+              ${renderMiniCalendarHtml('att-batch', attBatchDraft.date)}
+            </div>
+          </div>
+
+          ${
+            enrolled.length === 0
+              ? `<div class="cls-empty-state">${escapeHtml(t('clsEmptyClassStudents'))}</div>`
+              : `<div class="cls-att-batch-list">
+                  ${enrolled
+                    .map((st) => {
+                      const row = attBatchDraft.rows[st.id] || { attendance: 'on_time', homework: 'on_time', note: '' };
+                      return `
+                        <div class="cls-att-batch-row" data-att-batch-stu="${escapeHtml(st.id)}">
+                          <div class="cls-att-batch-head">
+                            <strong>${escapeHtml(st.name)}</strong>
+                          </div>
+                          <div class="cls-att-batch-cols">
+                            <div class="cls-att-ctl-grp">
+                              <span class="cls-att-ctl-lbl">${escapeHtml(t('clsAttendance'))}</span>
+                              <div class="cls-seg-group">
+                                ${ATTENDANCE_STATUS_OPTIONS.map(
+                                  (opt) =>
+                                    `<button type="button" class="cls-seg-btn ${statusToneClass(opt)} ${row.attendance === opt ? 'is-active' : ''}" data-batch-att-stu="${escapeHtml(st.id)}" data-batch-att-val="${opt}">${escapeHtml(attStatusLabel(opt))}</button>`
+                                ).join('')}
+                              </div>
+                            </div>
+                            <div class="cls-att-ctl-grp">
+                              <span class="cls-att-ctl-lbl">${escapeHtml(t('clsHomework'))}</span>
+                              <div class="cls-seg-group">
+                                ${HOMEWORK_STATUS_OPTIONS.map(
+                                  (opt) =>
+                                    `<button type="button" class="cls-seg-btn ${statusToneClass(opt)} ${row.homework === opt ? 'is-active' : ''}" data-batch-hw-stu="${escapeHtml(st.id)}" data-batch-hw-val="${opt}">${escapeHtml(hwStatusLabel(opt))}</button>`
+                                ).join('')}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
+        </div>
+
+        ${drawerError ? `<div class="cls-form-error">${escapeHtml(drawerError)}</div>` : ''}
+
+        <div class="cls-drawer-foot">
+          <button type="button" class="cls-btn-outline" data-drawer-close>${escapeHtml(t('cancel'))}</button>
+          <button type="submit" class="cls-btn-primary" ${drawerBusy || enrolled.length === 0 ? 'disabled' : ''}>${escapeHtml(t('save'))}</button>
+        </div>
+      </form>
+    `;
+  }
+
+  function renderStudentAccordionHtml(st, classId) {
+    const stuRecords = attendance
+      .filter((a) => a.classId === classId && a.studentId === st.id)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const stats = computeAttendanceHomeworkStats(stuRecords);
+    const attPct = stats.att.rate === null ? '-' : `${stats.att.rate}%`;
+    const hwPct = stats.hw.rate === null ? '-' : `${stats.hw.rate}%`;
+
+    return `
+      <tr class="cls-acc-row">
+        <td colspan="6">
+          <div class="cls-acc-panel">
+            <div class="cls-acc-summary">
+              <div class="cls-acc-stat">
+                <span class="cls-acc-stat-ico">${CLS_SVG.checkCircle}</span>
+                <span class="cls-acc-stat-lbl">${escapeHtml(t('clsAttendance'))}:</span>
+                <strong class="cls-acc-stat-pct">${attPct}</strong>
+                <span class="cls-acc-stat-break">
+                  <span class="cls-mini-chip is-ok">${escapeHtml(t('clsAttOnTime'))}: ${stats.att.on_time}</span>
+                  <span class="cls-mini-chip is-warn">${escapeHtml(t('clsAttLate'))}: ${stats.att.late}</span>
+                  <span class="cls-mini-chip is-bad">${escapeHtml(t('clsAttAbsent'))}: ${stats.att.absent}</span>
+                </span>
+              </div>
+              <div class="cls-acc-stat">
+                <span class="cls-acc-stat-ico">${CLS_SVG.clipboardCheck}</span>
+                <span class="cls-acc-stat-lbl">${escapeHtml(t('clsHomework'))}:</span>
+                <strong class="cls-acc-stat-pct">${hwPct}</strong>
+                <span class="cls-acc-stat-break">
+                  <span class="cls-mini-chip is-ok">${escapeHtml(t('clsHwOnTime'))}: ${stats.hw.on_time}</span>
+                  <span class="cls-mini-chip is-warn">${escapeHtml(t('clsHwLate'))}: ${stats.hw.late}</span>
+                  <span class="cls-mini-chip is-bad">${escapeHtml(t('clsHwUnsubmitted'))}: ${stats.hw.unsubmitted}</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="cls-acc-quick">
+              <input type="text" class="cls-acc-date-inp" id="cls-inline-att-date" maxlength="10" value="${escapeHtml(inlineLogDraft.date)}" placeholder="dd/mm/yyyy" aria-label="${escapeHtml(t('clsFieldDate'))}">
+              <div class="cls-acc-quick-grp">
+                <span class="cls-att-ctl-lbl">${escapeHtml(t('clsAttendance'))}</span>
+                <div class="cls-seg-group">
+                  ${ATTENDANCE_STATUS_OPTIONS.map(
+                    (opt) =>
+                      `<button type="button" class="cls-seg-btn ${statusToneClass(opt)} ${inlineLogDraft.attendance === opt ? 'is-active' : ''}" data-inline-att="${opt}">${escapeHtml(attStatusLabel(opt))}</button>`
+                  ).join('')}
+                </div>
+              </div>
+              <div class="cls-acc-quick-grp">
+                <span class="cls-att-ctl-lbl">${escapeHtml(t('clsHomework'))}</span>
+                <div class="cls-seg-group">
+                  ${HOMEWORK_STATUS_OPTIONS.map(
+                    (opt) =>
+                      `<button type="button" class="cls-seg-btn ${statusToneClass(opt)} ${inlineLogDraft.homework === opt ? 'is-active' : ''}" data-inline-hw="${opt}">${escapeHtml(hwStatusLabel(opt))}</button>`
+                  ).join('')}
+                </div>
+              </div>
+              <input type="text" class="cls-acc-note-inp" id="cls-inline-att-note" maxlength="300" value="${escapeHtml(inlineLogDraft.note)}" placeholder="${escapeHtml(t('clsSessionNotePh'))}">
+              <button type="button" class="cls-btn-primary cls-btn-sm" data-inline-att-save="${escapeHtml(st.id)}" ${inlineLogBusy ? 'disabled' : ''}>
+                ${escapeHtml(t('clsLogSession'))}
+              </button>
+            </div>
+
+            ${
+              stuRecords.length === 0
+                ? `<div class="cls-acc-empty">${escapeHtml(t('clsNoAttRecords'))}</div>`
+                : `<div class="cls-acc-history">
+                    ${stuRecords
+                      .slice(0, 20)
+                      .map(
+                        (rec) => `
+                          <div class="cls-acc-hist-item">
+                            <span class="cls-acc-hist-date">${escapeHtml(formatDisplayDate(rec.date) || rec.date)}</span>
+                            <span class="cls-att-badge ${statusToneClass(rec.attendance)}">${escapeHtml(t('clsAttendance'))}: ${escapeHtml(attStatusLabel(rec.attendance))}</span>
+                            <span class="cls-att-badge ${statusToneClass(rec.homework)}">${escapeHtml(t('clsHomework'))}: ${escapeHtml(hwStatusLabel(rec.homework))}</span>
+                            ${rec.note ? `<span class="cls-acc-hist-note">${escapeHtml(rec.note)}</span>` : '<span class="cls-acc-hist-note"></span>'}
+                            <button type="button" class="cls-icon-ghost is-danger" data-del-att="${escapeHtml(rec.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete'))}">
+                              ${CLS_SVG.trash}
+                            </button>
+                          </div>
+                        `
+                      )
+                      .join('')}
+                  </div>`
+            }
+          </div>
+        </td>
+      </tr>
+    `;
   }
 
   function renderStudentsTableHtml(list, { insideClassId = '' } = {}) {
@@ -1260,8 +1525,9 @@ export function mountClassesPresenter(
                   st.entryLevel && st.targetLevel
                     ? `${st.entryLevel} -> ${st.targetLevel}`
                     : st.entryLevel || st.targetLevel || '-';
+                const isExpanded = Boolean(insideClassId && expandedStudentId === st.id);
                 return `
-                  <tr class="cls-row" data-stu-row="${escapeHtml(st.id)}">
+                  <tr class="cls-row ${isExpanded ? 'is-expanded-parent' : ''}" data-stu-row="${escapeHtml(st.id)}">
                     <td>
                       <div class="cls-cell-main">
                         <span class="cls-row-title">${escapeHtml(st.name)}</span>
@@ -1289,6 +1555,14 @@ export function mountClassesPresenter(
                     <td class="cls-cell-note" title="${escapeHtml(st.note || '')}">${escapeHtml(st.note || '-')}</td>
                     <td class="cls-col-actions">
                       <div class="cls-row-actions">
+                        ${
+                          insideClassId
+                            ? `<button type="button" class="cls-see-more-btn ${isExpanded ? 'is-open' : ''}" data-toggle-stu-acc="${escapeHtml(st.id)}" aria-expanded="${isExpanded}">
+                                <span>${escapeHtml(isExpanded ? t('clsHideDetails') : t('clsSeeMore'))}</span>
+                                ${isExpanded ? CLS_SVG.chevronUp : CLS_SVG.chevronDown}
+                              </button>`
+                            : ''
+                        }
                         <button type="button" class="cls-icon-ghost" data-edit-stu="${escapeHtml(st.id)}" title="${escapeHtml(t('clsEditStudent'))}" aria-label="${escapeHtml(t('clsEditStudent'))}">
                           ${CLS_SVG.edit}
                         </button>
@@ -1304,6 +1578,7 @@ export function mountClassesPresenter(
                       </div>
                     </td>
                   </tr>
+                  ${isExpanded ? renderStudentAccordionHtml(st, insideClassId) : ''}
                 `;
               })
               .join('')}
@@ -1425,6 +1700,101 @@ export function mountClassesPresenter(
     `;
   }
 
+  function renderClassTuitionPanelHtml(cls) {
+    const classStudents = students.filter((st) => Array.isArray(st.classIds) && st.classIds.includes(cls.id));
+    const list = tuition
+      .filter((tr) => tr.classId === cls.id)
+      .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    const defAmount = tuitionFormDraft.amount !== '' ? tuitionFormDraft.amount : (cls.feeAmount ? String(cls.feeAmount) : '');
+    const defStuId = tuitionFormDraft.studentId || classStudents[0]?.id || '';
+
+    const tuitionStatusBadge = (st) => {
+      if (st === 'paid') return `<span class="cls-att-badge is-ok">${escapeHtml(t('clsTuitionPaid'))}</span>`;
+      if (st === 'overdue') return `<span class="cls-att-badge is-bad">${escapeHtml(t('clsTuitionOverdue'))}</span>`;
+      return `<span class="cls-att-badge is-warn">${escapeHtml(t('clsTuitionUnpaid'))}</span>`;
+    };
+
+    return `
+      <div class="cls-tuition-wrap">
+        <form class="cls-tuition-form" id="cls-tuition-form">
+          <select id="cls-tui-student" class="cls-native-select" aria-label="${escapeHtml(t('clsColStudent'))}" required>
+            ${
+              classStudents.length > 0
+                ? classStudents
+                    .map(
+                      (st) =>
+                        `<option value="${escapeHtml(st.id)}" ${st.id === defStuId ? 'selected' : ''}>${escapeHtml(st.name)}</option>`
+                    )
+                    .join('')
+                : `<option value="">${escapeHtml(t('clsEmptyClassStudents'))}</option>`
+            }
+          </select>
+          <input type="text" id="cls-tui-period" maxlength="80" value="${escapeHtml(tuitionFormDraft.periodLabel)}" placeholder="${escapeHtml(t('clsTuitionPeriodPh'))}" required>
+          <input type="number" id="cls-tui-amount" min="0" step="1000" value="${escapeHtml(defAmount)}" placeholder="${escapeHtml(t('clsTuitionAmount'))}" required>
+          <input type="text" id="cls-tui-due" maxlength="10" value="${escapeHtml(tuitionFormDraft.dueDate)}" placeholder="dd/mm/yyyy">
+          <select id="cls-tui-status" class="cls-native-select">
+            <option value="unpaid" ${tuitionFormDraft.status === 'unpaid' ? 'selected' : ''}>${escapeHtml(t('clsTuitionUnpaid'))}</option>
+            <option value="paid" ${tuitionFormDraft.status === 'paid' ? 'selected' : ''}>${escapeHtml(t('clsTuitionPaid'))}</option>
+            <option value="overdue" ${tuitionFormDraft.status === 'overdue' ? 'selected' : ''}>${escapeHtml(t('clsTuitionOverdue'))}</option>
+          </select>
+          <button type="submit" class="cls-btn-primary cls-btn-sm" ${tuitionBusy || classStudents.length === 0 ? 'disabled' : ''}>
+            ${CLS_SVG.plus}
+            <span>${escapeHtml(t('clsAddTuition'))}</span>
+          </button>
+        </form>
+
+        ${
+          list.length === 0
+            ? `<div class="cls-empty-state">${escapeHtml(t('clsNoTuition'))}</div>`
+            : `<div class="cls-table-wrap">
+                <table class="cls-table">
+                  <thead>
+                    <tr>
+                      <th>${escapeHtml(t('clsColStudent'))}</th>
+                      <th>${escapeHtml(t('clsTuitionPeriod'))}</th>
+                      <th>${escapeHtml(t('clsTuitionAmount'))}</th>
+                      <th>${escapeHtml(t('clsTuitionDueDate'))}</th>
+                      <th>${escapeHtml(t('clsColStatus'))}</th>
+                      <th class="cls-col-actions"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${list
+                      .map((item) => {
+                        const dateStr = item.status === 'paid'
+                          ? (formatDisplayDate(item.paidDate) || item.paidDate || '-')
+                          : (formatDisplayDate(item.dueDate) || item.dueDate || '-');
+                        const nextStatus = item.status === 'paid' ? 'unpaid' : 'paid';
+                        const toggleLabel = item.status === 'paid' ? t('clsUndoPaid') : t('clsMarkPaid');
+                        return `
+                          <tr class="cls-row">
+                            <td><span class="cls-row-title">${escapeHtml(item.studentName || '-')}</span></td>
+                            <td>${escapeHtml(item.periodLabel || '-')}</td>
+                            <td class="cls-mono-cell"><strong>${escapeHtml(formatCurrencyCompact(item.amount))}</strong></td>
+                            <td class="cls-mono-cell cls-cell-muted">${escapeHtml(dateStr)}</td>
+                            <td>${tuitionStatusBadge(item.status)}</td>
+                            <td class="cls-col-actions">
+                              <div class="cls-row-actions">
+                                <button type="button" class="cls-see-more-btn ${item.status === 'paid' ? '' : 'is-open'}" data-tui-toggle="${escapeHtml(item.id)}" data-tui-next="${nextStatus}">
+                                  <span>${escapeHtml(toggleLabel)}</span>
+                                </button>
+                                <button type="button" class="cls-icon-ghost is-danger" data-del-tui="${escapeHtml(item.id)}" title="${escapeHtml(t('delete'))}" aria-label="${escapeHtml(t('delete'))}">
+                                  ${CLS_SVG.trash}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+        }
+      </div>
+    `;
+  }
+
   function renderMainTableArea() {
     if (loading) {
       return `<div class="cls-empty-state">Loading...</div>`;
@@ -1435,6 +1805,9 @@ export function mountClassesPresenter(
 
     const selCls = getSelectedClass();
     if (selCls && activeTab === 'classes') {
+      if (classDetailSubTab === 'tuition') {
+        return renderClassTuitionPanelHtml(selCls);
+      }
       const classStudents = students.filter((st) => Array.isArray(st.classIds) && st.classIds.includes(selCls.id));
       const filtered = applyFiltersAndSearch(classStudents, 'student');
       return renderStudentsTableHtml(filtered, { insideClassId: selCls.id });
@@ -1533,7 +1906,20 @@ export function mountClassesPresenter(
     const sDate = formatDisplayDate(cls.startDate);
     const eDate = formatDisplayDate(cls.endDate);
     const dates = sDate || eDate ? `${sDate || '?'} -> ${eDate || '?'}` : '-';
-    const stuCount = students.filter((s) => (s.classIds || []).includes(cls.id)).length;
+    const enrolledIds = new Set(
+      students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(cls.id)).map((s) => s.id)
+    );
+    const stuCount = enrolledIds.size;
+    const classAttRecords = attendance.filter((a) => a.classId === cls.id && enrolledIds.has(a.studentId));
+    const classStats = computeAttendanceHomeworkStats(classAttRecords);
+    const attPct = classStats.att.rate === null ? '-' : `${classStats.att.rate}%`;
+    const hwPct = classStats.hw.rate === null ? '-' : `${classStats.hw.rate}%`;
+    const classTuitionRecords = tuition.filter((tu) => tu.classId === cls.id);
+    const tuiStats = computeTuitionStats(classTuitionRecords);
+    const tuiVal = tuiStats.totalCount > 0 ? `${tuiStats.paidCount}/${tuiStats.totalCount}` : '-';
+    const tuiAmtSub = tuiStats.totalCount > 0
+      ? `${formatCurrencyCompact(tuiStats.paidAmount)} / ${formatCurrencyCompact(tuiStats.totalAmount)}`
+      : t('clsNoTuition');
 
     return `
       <section class="cls-detail-card">
@@ -1545,6 +1931,10 @@ export function mountClassesPresenter(
             <span class="cls-detail-stu-count">${CLS_SVG.users} <span>${stuCount}</span></span>
           </div>
           <div class="cls-detail-actions">
+            <button type="button" class="cls-btn-outline" id="cls-detail-att-btn">
+              ${CLS_SVG.checkCircle}
+              <span>${escapeHtml(t('clsAttHwBtn'))}</span>
+            </button>
             <button type="button" class="cls-btn-outline" id="cls-detail-scores-btn">
               ${CLS_SVG.score}
               <span>${escapeHtml(t('clsViewClassScores'))}</span>
@@ -1610,6 +2000,50 @@ export function mountClassesPresenter(
             <div>
               <div class="cls-meta-lbl">${escapeHtml(`${t('clsFieldStartDate')} - ${t('clsFieldEndDate')}`)}</div>
               <div class="cls-meta-val">${escapeHtml(dates)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="cls-stats-strip">
+          <div class="cls-stat-card">
+            <span class="cls-meta-ico">${CLS_SVG.checkCircle}</span>
+            <div class="cls-stat-body">
+              <div class="cls-stat-head">
+                <span class="cls-meta-lbl">${escapeHtml(t('clsAttRate'))}</span>
+                <strong class="cls-stat-val">${attPct}</strong>
+              </div>
+              <div class="cls-stat-break">
+                ${
+                  classStats.total > 0
+                    ? `${escapeHtml(t('clsAttOnTime'))} ${classStats.att.on_time} · ${escapeHtml(t('clsAttLate'))} ${classStats.att.late} · ${escapeHtml(t('clsAttAbsent'))} ${classStats.att.absent}`
+                    : escapeHtml(t('clsNoAttRecords'))
+                }
+              </div>
+            </div>
+          </div>
+          <div class="cls-stat-card">
+            <span class="cls-meta-ico">${CLS_SVG.clipboardCheck}</span>
+            <div class="cls-stat-body">
+              <div class="cls-stat-head">
+                <span class="cls-meta-lbl">${escapeHtml(t('clsHwRate'))}</span>
+                <strong class="cls-stat-val">${hwPct}</strong>
+              </div>
+              <div class="cls-stat-break">
+                ${
+                  classStats.total > 0
+                    ? `${escapeHtml(t('clsHwOnTime'))} ${classStats.hw.on_time} · ${escapeHtml(t('clsHwLate'))} ${classStats.hw.late} · ${escapeHtml(t('clsHwUnsubmitted'))} ${classStats.hw.unsubmitted}`
+                    : escapeHtml(t('clsNoAttRecords'))
+                }
+              </div>
+            </div>
+          </div>
+          <div class="cls-stat-card">
+            <span class="cls-meta-ico">${CLS_SVG.wallet}</span>
+            <div class="cls-stat-body">
+              <div class="cls-stat-head">
+                <span class="cls-meta-lbl">${escapeHtml(t('clsTuitionCollected'))}</span>
+                <strong class="cls-stat-val">${tuiVal}</strong>
+              </div>
+              <div class="cls-stat-break">${escapeHtml(tuiAmtSub)}</div>
             </div>
           </div>
         </div>
@@ -1732,7 +2166,31 @@ export function mountClassesPresenter(
 
           ${selCls && activeTab === 'classes' ? renderClassDetailCardHtml(selCls) : ''}
 
-          <div class="cls-toolbar">
+          ${
+            selCls && activeTab === 'classes'
+              ? (() => {
+                  const classStuCount = students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(selCls.id)).length;
+                  const classTuiCount = tuition.filter((tu) => tu.classId === selCls.id).length;
+                  return `
+                    <div class="cls-subtabs" role="tablist">
+                      <button type="button" role="tab" class="cls-subtab-btn ${classDetailSubTab === 'students' ? 'is-active' : ''}" data-cls-subtab="students" aria-selected="${classDetailSubTab === 'students'}">
+                        <span>${escapeHtml(t('clsTabStudents'))}</span>
+                        <span class="cls-tab-count">${classStuCount}</span>
+                      </button>
+                      <button type="button" role="tab" class="cls-subtab-btn ${classDetailSubTab === 'tuition' ? 'is-active' : ''}" data-cls-subtab="tuition" aria-selected="${classDetailSubTab === 'tuition'}">
+                        <span>${escapeHtml(t('clsTuition'))}</span>
+                        <span class="cls-tab-count">${classTuiCount}</span>
+                      </button>
+                    </div>
+                  `;
+                })()
+              : ''
+          }
+
+          ${
+            selCls && activeTab === 'classes' && classDetailSubTab === 'tuition'
+              ? ''
+              : `<div class="cls-toolbar">
             <div class="cls-search-box">
               <span class="cls-search-ico">${CLS_SVG.search}</span>
               <input type="search" id="cls-search-input" value="${escapeHtml(searchQuery)}" placeholder="${escapeHtml(searchPh)}" autocomplete="off">
@@ -1779,7 +2237,8 @@ export function mountClassesPresenter(
                 <span>${escapeHtml(primaryBtnLabel)}</span>
               </button>
             </div>
-          </div>
+          </div>`
+          }
 
           <div id="cls-table-container">
             ${renderMainTableArea()}
@@ -1801,6 +2260,7 @@ export function mountClassesPresenter(
         else if (activeDrawer === 'student') panel.innerHTML = renderStudentDrawerBody();
         else if (activeDrawer === 'enroll') panel.innerHTML = renderEnrollDrawerBody();
         else if (activeDrawer === 'score') panel.innerHTML = renderScoreDrawerBody();
+        else if (activeDrawer === 'attendance') panel.innerHTML = renderAttendanceDrawerBody();
         bindDrawerEvents();
       }
     }
@@ -1826,6 +2286,8 @@ export function mountClassesPresenter(
       row.addEventListener('click', (e) => {
         if (e.target.closest('[data-no-row-nav]')) return;
         selectedClassId = row.dataset.openClass || '';
+        expandedStudentId = '';
+        classDetailSubTab = 'students';
         filterRules = [];
         searchQuery = '';
         closeDrawer();
@@ -1853,6 +2315,8 @@ export function mountClassesPresenter(
           classes = res.classes;
           students = res.students;
           if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
           if (selectedClassId === cls.id) {
             selectedClassId = '';
             onSelectClassUrl?.('');
@@ -1868,6 +2332,8 @@ export function mountClassesPresenter(
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         selectedClassId = btn.dataset.jumpClass || '';
+        expandedStudentId = '';
+        classDetailSubTab = 'students';
         activeTab = 'classes';
         filterRules = [];
         searchQuery = '';
@@ -1893,6 +2359,8 @@ export function mountClassesPresenter(
           classes = res.classes;
           students = res.students;
           if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
           render();
         } catch (err) {
           window.alert(err?.message || 'Error');
@@ -1913,6 +2381,8 @@ export function mountClassesPresenter(
           classes = res.classes;
           students = res.students;
           if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
           render();
         } catch (err) {
           window.alert(err?.message || 'Error');
@@ -1924,6 +2394,171 @@ export function mountClassesPresenter(
       btn.addEventListener('click', () => {
         const sc = scores.find((x) => x.id === btn.dataset.editScore);
         if (sc) openScoreDrawer(sc);
+      });
+    });
+
+    rootEl.querySelectorAll('[data-toggle-stu-acc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.toggleStuAcc || '';
+        if (!sid) return;
+        expandedStudentId = expandedStudentId === sid ? '' : sid;
+        inlineLogDraft = { date: todayDisplayDate(), attendance: 'on_time', homework: 'on_time', note: '' };
+        refreshTableOnly();
+      });
+    });
+
+    rootEl.querySelector('#cls-inline-att-date')?.addEventListener('input', (e) => {
+      inlineLogDraft.date = e.target.value;
+    });
+    rootEl.querySelector('#cls-inline-att-note')?.addEventListener('input', (e) => {
+      inlineLogDraft.note = e.target.value;
+    });
+
+    rootEl.querySelectorAll('[data-inline-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        inlineLogDraft.attendance = btn.dataset.inlineAtt || 'on_time';
+        refreshTableOnly();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-inline-hw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        inlineLogDraft.homework = btn.dataset.inlineHw || 'on_time';
+        refreshTableOnly();
+      });
+    });
+
+    rootEl.querySelectorAll('[data-inline-att-save]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const selCls = getSelectedClass();
+        const studentId = btn.dataset.inlineAttSave || '';
+        if (!selCls || !studentId || inlineLogBusy) return;
+        const dateRaw = String(rootEl.querySelector('#cls-inline-att-date')?.value || inlineLogDraft.date || '').trim();
+        const dateIso = parseDisplayDateToIso(dateRaw);
+        if (dateRaw && !dateIso) {
+          window.alert(getLang() === 'vi' ? 'Ngày không hợp lệ (dd/mm/yyyy).' : 'Invalid date format (dd/mm/yyyy).');
+          return;
+        }
+        const noteVal = String(rootEl.querySelector('#cls-inline-att-note')?.value || inlineLogDraft.note || '').trim();
+        inlineLogBusy = true;
+        refreshTableOnly();
+        try {
+          const res = await saveAttendanceItem({
+            classId: selCls.id,
+            studentId,
+            date: dateIso,
+            attendance: inlineLogDraft.attendance,
+            homework: inlineLogDraft.homework,
+            note: noteVal
+          });
+          classes = res.classes;
+          students = res.students;
+          if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
+          inlineLogDraft = { date: dateRaw || todayDisplayDate(), attendance: 'on_time', homework: 'on_time', note: '' };
+          inlineLogBusy = false;
+          render();
+        } catch (err) {
+          inlineLogBusy = false;
+          window.alert(err?.message || 'Cannot save attendance record.');
+          refreshTableOnly();
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('[data-del-att]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const attId = btn.dataset.delAtt || '';
+        if (!attId) return;
+        try {
+          const res = await deleteAttendanceItem(attId);
+          classes = res.classes;
+          students = res.students;
+          if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot delete attendance record.');
+        }
+      });
+    });
+
+    rootEl.querySelector('#cls-tuition-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const selCls = getSelectedClass();
+      if (!selCls || tuitionBusy) return;
+      const studentId = rootEl.querySelector('#cls-tui-student')?.value || '';
+      const periodLabel = String(rootEl.querySelector('#cls-tui-period')?.value || '').trim();
+      const amount = Number(rootEl.querySelector('#cls-tui-amount')?.value || 0);
+      const dueRaw = String(rootEl.querySelector('#cls-tui-due')?.value || '').trim();
+      const dueIso = parseDisplayDateToIso(dueRaw);
+      if (dueRaw && !dueIso) {
+        window.alert(getLang() === 'vi' ? 'Ngày không hợp lệ (dd/mm/yyyy).' : 'Invalid date format (dd/mm/yyyy).');
+        return;
+      }
+      const status = rootEl.querySelector('#cls-tui-status')?.value || 'unpaid';
+      tuitionBusy = true;
+      refreshTableOnly();
+      try {
+        const res = await saveTuitionItem({
+          classId: selCls.id,
+          studentId,
+          periodLabel,
+          amount,
+          dueDate: dueIso,
+          status
+        });
+        classes = res.classes;
+        students = res.students;
+        if (Array.isArray(res.scores)) scores = res.scores;
+        if (Array.isArray(res.attendance)) attendance = res.attendance;
+        if (Array.isArray(res.tuition)) tuition = res.tuition;
+        tuitionFormDraft = { studentId, periodLabel: '', amount: '', dueDate: '', status: 'unpaid' };
+        tuitionBusy = false;
+        render();
+      } catch (err) {
+        tuitionBusy = false;
+        window.alert(err?.message || 'Cannot save tuition record.');
+        refreshTableOnly();
+      }
+    });
+
+    rootEl.querySelectorAll('[data-tui-toggle]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.tuiToggle || '';
+        const nextStatus = btn.dataset.tuiNext || 'paid';
+        if (!id) return;
+        try {
+          const res = await updateTuitionStatusItem(id, nextStatus);
+          classes = res.classes;
+          students = res.students;
+          if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot update tuition status.');
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('[data-del-tui]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.delTui || '';
+        if (!id) return;
+        try {
+          const res = await deleteTuitionItem(id);
+          classes = res.classes;
+          students = res.students;
+          if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot delete tuition record.');
+        }
       });
     });
 
@@ -1943,6 +2578,8 @@ export function mountClassesPresenter(
           classes = res.classes;
           students = res.students;
           if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
           render();
         } catch (err) {
           window.alert(err?.message || 'Error');
@@ -2106,6 +2743,8 @@ export function mountClassesPresenter(
       classes = res.classes;
       students = res.students;
       if (Array.isArray(res.scores)) scores = res.scores;
+      if (Array.isArray(res.attendance)) attendance = res.attendance;
+      if (Array.isArray(res.tuition)) tuition = res.tuition;
       if (addAnother) {
         scoreDraft = createDefaultScoreDraft(keepCls, '');
         scoreDraft.date = keepDate;
@@ -2135,6 +2774,10 @@ export function mountClassesPresenter(
     classDraft.endDate = rootEl.querySelector('#cls-form-end')?.value || '';
     classDraft.location = rootEl.querySelector('#cls-form-location')?.value || '';
     classDraft.room = rootEl.querySelector('#cls-form-room')?.value || '';
+    const feeEl = rootEl.querySelector('#cls-form-fee');
+    if (feeEl) classDraft.feeAmount = feeEl.value || '';
+    const feeCycleEl = rootEl.querySelector('#cls-form-fee-cycle');
+    if (feeCycleEl) classDraft.feeCycle = feeCycleEl.value || 'monthly';
     classDraft.note = rootEl.querySelector('#cls-form-note')?.value || '';
     const archEl = rootEl.querySelector('#cls-form-archived');
     if (archEl) classDraft.archived = Boolean(archEl.checked);
@@ -2635,12 +3278,125 @@ export function mountClassesPresenter(
           classes = res.classes;
           students = res.students;
           if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
           activeDrawer = null;
           drawerBusy = false;
           render();
         } catch (err) {
           drawerBusy = false;
           drawerError = err?.message || 'Cannot save class scores.';
+          renderDrawerOnly();
+        }
+      });
+    } else if (activeDrawer === 'attendance') {
+      const dateInp = rootEl.querySelector('#cls-att-batch-date');
+      dateInp?.addEventListener('input', (e) => {
+        const inp = e.target;
+        if (!e.inputType || !e.inputType.startsWith('delete')) {
+          const digits = inp.value.replace(/\D/g, '').slice(0, 8);
+          if (digits.length >= 5) {
+            inp.value = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+          } else if (digits.length >= 3) {
+            inp.value = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+          }
+        }
+        attBatchDraft.date = inp.value;
+        if (parseDisplayDateToIso(inp.value)) {
+          attBatchDraft.rows = seedBatchAttendanceRows(attBatchDraft.classId, inp.value);
+        }
+      });
+
+      rootEl.querySelectorAll('[data-open-cal="att-batch"]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openCalTarget = openCalTarget === 'att-batch' ? '' : 'att-batch';
+          if (openCalTarget) {
+            const curIso = parseDisplayDateToIso(attBatchDraft.date);
+            const seed = curIso ? new Date(`${curIso}T00:00:00`) : new Date();
+            calViewYear = seed.getFullYear();
+            calViewMonth = seed.getMonth();
+          }
+          renderDrawerOnly();
+        });
+      });
+      rootEl.querySelector('[data-cal-pop]')?.addEventListener('click', (e) => e.stopPropagation());
+      rootEl.querySelectorAll('[data-cal-nav]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const step = Number(btn.dataset.calNav || 0);
+          const shifted = new Date(calViewYear, calViewMonth + step, 1);
+          calViewYear = shifted.getFullYear();
+          calViewMonth = shifted.getMonth();
+          renderDrawerOnly();
+        });
+      });
+      rootEl.querySelectorAll('[data-cal-pick="att-batch"]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const val = btn.dataset.calVal || '';
+          attBatchDraft.date = val;
+          attBatchDraft.rows = seedBatchAttendanceRows(attBatchDraft.classId, val);
+          openCalTarget = '';
+          renderDrawerOnly();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-att-stu]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.dataset.batchAttStu;
+          const val = btn.dataset.batchAttVal || 'on_time';
+          if (!attBatchDraft.rows[sid]) attBatchDraft.rows[sid] = { attendance: 'on_time', homework: 'on_time', note: '' };
+          attBatchDraft.rows[sid].attendance = val;
+          renderDrawerOnly();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-batch-hw-stu]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sid = btn.dataset.batchHwStu;
+          const val = btn.dataset.batchHwVal || 'on_time';
+          if (!attBatchDraft.rows[sid]) attBatchDraft.rows[sid] = { attendance: 'on_time', homework: 'on_time', note: '' };
+          attBatchDraft.rows[sid].homework = val;
+          renderDrawerOnly();
+        });
+      });
+
+      rootEl.querySelector('#cls-att-batch-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const dateRaw = String(attBatchDraft.date || '').trim();
+        const dateIso = parseDisplayDateToIso(dateRaw);
+        if (dateRaw && !dateIso) {
+          drawerError = getLang() === 'vi' ? 'Ngày không hợp lệ (dd/mm/yyyy).' : 'Invalid date format (dd/mm/yyyy).';
+          renderDrawerOnly();
+          return;
+        }
+        const entries = Object.entries(attBatchDraft.rows).map(([studentId, row]) => ({
+          studentId,
+          attendance: row.attendance || 'on_time',
+          homework: row.homework || 'on_time',
+          note: row.note || ''
+        }));
+        drawerBusy = true;
+        drawerError = '';
+        renderDrawerOnly();
+        try {
+          const res = await saveAttendanceBatch({
+            classId: attBatchDraft.classId,
+            date: dateIso,
+            entries
+          });
+          classes = res.classes;
+          students = res.students;
+          if (Array.isArray(res.scores)) scores = res.scores;
+          if (Array.isArray(res.attendance)) attendance = res.attendance;
+          if (Array.isArray(res.tuition)) tuition = res.tuition;
+          activeDrawer = null;
+          drawerBusy = false;
+          render();
+        } catch (err) {
+          drawerBusy = false;
+          drawerError = err?.message || 'Cannot save attendance batch.';
           renderDrawerOnly();
         }
       });
@@ -2673,6 +3429,8 @@ export function mountClassesPresenter(
         if (!nextTab || (nextTab === activeTab && !selectedClassId)) return;
         activeTab = nextTab;
         selectedClassId = '';
+        expandedStudentId = '';
+        classDetailSubTab = 'students';
         filterRules = [];
         filterOpen = false;
         searchQuery = '';
@@ -2681,8 +3439,19 @@ export function mountClassesPresenter(
       });
     });
 
+    rootEl.querySelectorAll('[data-cls-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sub = btn.dataset.clsSubtab === 'tuition' ? 'tuition' : 'students';
+        if (sub === classDetailSubTab) return;
+        classDetailSubTab = sub;
+        render();
+      });
+    });
+
     rootEl.querySelector('#cls-crumb-all')?.addEventListener('click', () => {
       selectedClassId = '';
+      expandedStudentId = '';
+      classDetailSubTab = 'students';
       filterRules = [];
       filterOpen = false;
       searchQuery = '';
@@ -2696,6 +3465,9 @@ export function mountClassesPresenter(
     });
 
     const selCls = getSelectedClass();
+    rootEl.querySelector('#cls-detail-att-btn')?.addEventListener('click', () => {
+      if (selCls) openAttendanceDrawer(selCls);
+    });
     rootEl.querySelector('#cls-detail-scores-btn')?.addEventListener('click', () => {
       if (!selCls) return;
       activeTab = 'scores';
@@ -2790,6 +3562,8 @@ export function mountClassesPresenter(
     if (Array.isArray(e.detail.classes)) classes = e.detail.classes;
     if (Array.isArray(e.detail.students)) students = e.detail.students;
     if (Array.isArray(e.detail.scores)) scores = e.detail.scores;
+    if (Array.isArray(e.detail.attendance)) attendance = e.detail.attendance;
+    if (Array.isArray(e.detail.tuition)) tuition = e.detail.tuition;
     loading = false;
     loadError = '';
     render();
@@ -2809,6 +3583,8 @@ export function mountClassesPresenter(
       classes = data.classes;
       students = data.students;
       scores = Array.isArray(data.scores) ? data.scores : [];
+      attendance = Array.isArray(data.attendance) ? data.attendance : [];
+      tuition = Array.isArray(data.tuition) ? data.tuition : [];
       loading = false;
       render();
     })

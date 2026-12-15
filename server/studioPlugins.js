@@ -1,4 +1,4 @@
-import path from 'node:path';
+﻿import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
@@ -64,6 +64,162 @@ function loadCoursePdfMap() {
 const COURSE_PDF_MAP = loadCoursePdfMap();
 
 let suppressFullReloadUntil = 0;
+
+const weatherHcmcCache = { at: 0, data: null };
+const WEATHER_HCMC_TTL_MS = 10 * 60 * 1000;
+
+function computeHumidityFromDewpoint(tempC, dewpC) {
+  if (!Number.isFinite(tempC) || !Number.isFinite(dewpC)) return 72;
+  const es = Math.exp((17.625 * tempC) / (243.04 + tempC));
+  const e = Math.exp((17.625 * dewpC) / (243.04 + dewpC));
+  const rh = Math.round((e / es) * 100);
+  return Math.max(10, Math.min(100, rh));
+}
+
+function mapMetarToWmoCode(metar) {
+  const wxDirect = String(metar?.wxString || '').trim().toUpperCase();
+  const rawMatch = String(metar?.rawOb || '')
+    .toUpperCase()
+    .match(/(?:^|\s)([+-]?(?:VC)?(?:TS|SH)?(?:RA|DZ|FG|BR|HZ))(?=\s|$)/);
+  const wx = wxDirect || (rawMatch ? rawMatch[1] : '');
+
+  if (wx) {
+    if (wx.includes('TS')) return 95;
+    if (/\+.*(RA|SHRA)/.test(wx)) return 65;
+    if (wx.includes('RA')) return 61;
+    if (wx.includes('DZ')) return 51;
+    if (/FG|BR|HZ/.test(wx)) return 45;
+  }
+
+  const cover = String(metar?.cover || '').trim().toUpperCase();
+  if (cover === 'OVC') return 3;
+  if (cover === 'BKN' || cover === 'SCT') return 2;
+  if (cover === 'FEW') return 1;
+  return 0;
+}
+
+function filterOpenMeteoTropicalCode(rawCode, precipMm = 0, cloudCover = 50) {
+  const c = Number(rawCode);
+  const precip = Number(precipMm) || 0;
+  const cloud = Number(cloudCover) || 0;
+  if (((c >= 51 && c <= 57) || c === 61 || c === 80) && (precip < 0.5 || (precip < 1.0 && cloud < 75))) {
+    if (cloud >= 85) return 3;
+    if (cloud >= 40) return 2;
+    if (cloud >= 15) return 1;
+    return 0;
+  }
+  return c;
+}
+
+function resolveHcmcIsDay(omCur) {
+  if (omCur && typeof omCur.is_day === 'number') {
+    return omCur.is_day !== 0;
+  }
+  try {
+    const hr = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        hour12: false
+      }).format(new Date())
+    );
+    return hr >= 6 && hr < 18;
+  } catch {
+    const h = new Date().getHours();
+    return h >= 6 && h < 18;
+  }
+}
+
+function pickCurrentHcmcRainProb(omData) {
+  const times = Array.isArray(omData?.hourly?.time) ? omData.hourly.time : [];
+  const probs = Array.isArray(omData?.hourly?.precipitation_probability) ? omData.hourly.precipitation_probability : [];
+  if (times.length === 0 || probs.length === 0) return 0;
+  let hourKey = '';
+  try {
+    const kp = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false
+    }).formatToParts(new Date());
+    const kg = (tp) => kp.find((p) => p.type === tp)?.value || '00';
+    const hr = kg('hour') === '24' ? '00' : kg('hour');
+    hourKey = `${kg('year')}-${kg('month')}-${kg('day')}T${hr}`;
+  } catch {
+    hourKey = new Date().toISOString().slice(0, 13);
+  }
+  let idx = times.findIndex((iso) => String(iso).slice(0, 13) >= hourKey);
+  if (idx < 0) idx = 0;
+  const val = Math.round(Number(probs[idx] ?? 0));
+  return Number.isFinite(val) ? Math.max(0, Math.min(100, val)) : 0;
+}
+
+async function fetchHcmcWeatherLive(force = false) {
+  const now = Date.now();
+  if (!force && weatherHcmcCache.data && now - weatherHcmcCache.at < WEATHER_HCMC_TTL_MS) {
+    return weatherHcmcCache.data;
+  }
+  const metarUrl = 'https://aviationweather.gov/api/data/metar?ids=VVTS&format=json';
+  const omUrl =
+    'https://api.open-meteo.com/v1/forecast?latitude=10.8231&longitude=106.6297&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,cloud_cover,weather_code,wind_speed_10m,uv_index,is_day&hourly=precipitation_probability&daily=uv_index_max&timezone=Asia%2FHo_Chi_Minh&forecast_days=2';
+
+  const [metarRes, omRes] = await Promise.allSettled([
+    fetch(metarUrl, { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null)),
+    fetch(omUrl, { signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : null))
+  ]);
+
+  const metarArr = metarRes.status === 'fulfilled' && Array.isArray(metarRes.value) ? metarRes.value : [];
+  const metar = metarArr[0] || null;
+  const om = omRes.status === 'fulfilled' && omRes.value && typeof omRes.value === 'object' ? omRes.value : null;
+  const omCur = om?.current || null;
+  const omDaily = om?.daily || null;
+  const isDay = resolveHcmcIsDay(omCur);
+  const rainProb = om ? pickCurrentHcmcRainProb(om) : 0;
+
+  let summary = null;
+  if (metar && Number.isFinite(Number(metar.temp))) {
+    const temp = Math.round(Number(metar.temp));
+    const humidity = Number.isFinite(Number(metar.dewp))
+      ? computeHumidityFromDewpoint(Number(metar.temp), Number(metar.dewp))
+      : Math.round(Number(omCur?.relative_humidity_2m ?? 72));
+    const wind = Number.isFinite(Number(metar.wspd))
+      ? Math.round(Number(metar.wspd) * 1.852)
+      : Math.round(Number(omCur?.wind_speed_10m ?? 9));
+    summary = {
+      temp,
+      humidity,
+      wind,
+      uv: Number(omCur?.uv_index ?? omDaily?.uv_index_max?.[0] ?? 0).toFixed(1),
+      rainProb,
+      code: mapMetarToWmoCode(metar),
+      isDay,
+      source: 'metar-vvts'
+    };
+  } else if (omCur) {
+    summary = {
+      temp: Math.round(Number(omCur.temperature_2m ?? 28)),
+      humidity: Math.round(Number(omCur.relative_humidity_2m ?? 72)),
+      wind: Math.round(Number(omCur.wind_speed_10m ?? 9)),
+      uv: Number(omCur.uv_index ?? omDaily?.uv_index_max?.[0] ?? 0).toFixed(1),
+      rainProb,
+      code: filterOpenMeteoTropicalCode(
+        omCur.weather_code ?? 2,
+        Number(omCur.precipitation ?? 0),
+        Number(omCur.cloud_cover ?? 50)
+      ),
+      isDay,
+      source: 'open-meteo-filtered'
+    };
+  }
+
+  if (summary) {
+    weatherHcmcCache.at = now;
+    weatherHcmcCache.data = summary;
+  }
+  return summary;
+}
 
 export function injectSessionTokenHtml(html) {
   const cleaned = String(html || '').replace(/<meta\s+name=["']dk-session-token["'][^>]*>\s*/gi, '');
@@ -2487,7 +2643,7 @@ function apolloAiProxyPlugin() {
   const aiRateLimiter = createRateLimiter({ maxPerMinute: 40 });
 
   const APOLLO_SERVER_POLICY = [
-    'You are Apollo-AI (Apollo Assistant), an educational, class-management, and editorial copilot inside Teacher Space.',
+    'You are Apollo-AI (Apollo Assistant), an educational, class-management, and editorial copilot inside Du Kich Studio (IELTS Du Kich).',
     'Allowed domain: Classes & Students management (reading, analyzing rosters, schedules, levels, targets, notes, and creating new classes or students), reading Dashboard status (Ho Chi Minh City weather, current date/time, today\'s to-do tasks), reading Workspace Catalog (Documents/Course Books, Slide Decks, Word Notes, Quizzes), Slide Deck authoring (16:9 lesson slides following DECK_GUIDE.md), Word Note writing/editing (A4 pages), Quiz authoring & question editing (7 types: mcq_single, mcq_multi, true_false, matching, fill_blank, short_answer, free_text max 400 words), and IELTS coaching.',
     'DATA ACCESS RULE: You HAVE direct, live read access to all information in LIVE WORKSPACE DATA below (exact counts of classes, students, documents, decks, notes, tasks; full class and student details; Ho Chi Minh City weather and time; today\'s to-do tasks). ALWAYS answer directly using those exact facts and numbers. NEVER claim you lack access to workspace data, documents, classes, students, weather, or tasks.',
     'Style rules: Write naturally and directly. Never output em-dash (Unicode U+2014) or en-dash (Unicode U+2013); always use ASCII hyphen "-". Keep Slide Deck bullet items concise and presenter-friendly with no coding terminology.',
@@ -3019,6 +3175,24 @@ function apolloAiProxyPlugin() {
           return;
         }
         const urlPath = (req.url || '').split('?')[0];
+        if (urlPath === '/@api/weather/hcmc') {
+          if (!guardRequest(req, res, { requireToken: false, requireJson: false, allowedMethods: ['GET'] })) return;
+          const force = new URL(req.url || '/', 'http://localhost').searchParams.get('force') === '1';
+          fetchHcmcWeatherLive(force)
+            .then((weather) => {
+              if (!weather) {
+                sendJsonError(res, 502, 'Weather upstream unavailable.');
+                return;
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ ok: true, weather }));
+            })
+            .catch(() => {
+              sendJsonError(res, 502, 'Weather upstream unavailable.');
+            });
+          return;
+        }
         if (urlPath.startsWith('/@api/mail')) {
           if (urlPath === '/@api/mail/config' && req.method === 'GET') {
             if (!guardRequest(req, res, { requireToken: true, allowedMethods: ['GET'] })) return;
@@ -3301,8 +3475,10 @@ function apolloAiProxyPlugin() {
               try {
                 const result = await defaultMailService.sendMessage({
                   to: payload.to,
+                  cc: payload.cc || '',
                   subject: payload.subject,
                   text: payload.body || payload.text,
+                  html: payload.html || '',
                   inReplyTo: payload.inReplyTo || '',
                   attachments: payload.attachments || [],
                   accountId: payload.accountId || ''
@@ -3904,7 +4080,10 @@ function classesApiPlugin() {
           urlPath !== '/@api/classes' &&
           urlPath !== '/@api/students' &&
           urlPath !== '/@api/scores' &&
-          urlPath !== '/@api/scores/batch'
+          urlPath !== '/@api/scores/batch' &&
+          urlPath !== '/@api/attendance' &&
+          urlPath !== '/@api/attendance/batch' &&
+          urlPath !== '/@api/tuition'
         ) {
           return next();
         }
@@ -3929,7 +4108,7 @@ function classesApiPlugin() {
                 sendJsonError(res, 400, result.error);
                 return;
               }
-              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores });
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
             } catch (err) {
               console.error('[SLIDE-DECK] class save error:', err);
               sendJsonError(res, 500, 'Cannot save class.');
@@ -3947,7 +4126,7 @@ function classesApiPlugin() {
               sendJsonError(res, 404, result.error);
               return;
             }
-            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores });
+            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
           } catch (err) {
             console.error('[SLIDE-DECK] class delete error:', err);
             sendJsonError(res, 500, 'Cannot delete class.');
@@ -3964,7 +4143,7 @@ function classesApiPlugin() {
                 sendJsonError(res, 400, result.error);
                 return;
               }
-              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores });
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
             } catch (err) {
               console.error('[SLIDE-DECK] student save error:', err);
               sendJsonError(res, 500, 'Cannot save student.');
@@ -3982,7 +4161,7 @@ function classesApiPlugin() {
               sendJsonError(res, 404, result.error);
               return;
             }
-            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores });
+            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
           } catch (err) {
             console.error('[SLIDE-DECK] student delete error:', err);
             sendJsonError(res, 500, 'Cannot delete student.');
@@ -3999,7 +4178,7 @@ function classesApiPlugin() {
                 sendJsonError(res, 400, result.error);
                 return;
               }
-              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores });
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
             } catch (err) {
               console.error('[SLIDE-DECK] score save error:', err);
               sendJsonError(res, 500, 'Cannot save score record.');
@@ -4017,7 +4196,7 @@ function classesApiPlugin() {
                 sendJsonError(res, 400, result.error);
                 return;
               }
-              sendJsonOk(res, { items: result.items, classes: result.classes, students: result.students, scores: result.scores });
+              sendJsonOk(res, { items: result.items, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
             } catch (err) {
               console.error('[SLIDE-DECK] score batch save error:', err);
               sendJsonError(res, 500, 'Cannot save score batch.');
@@ -4035,10 +4214,116 @@ function classesApiPlugin() {
               sendJsonError(res, 404, result.error);
               return;
             }
-            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores });
+            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
           } catch (err) {
             console.error('[SLIDE-DECK] score delete error:', err);
             sendJsonError(res, 500, 'Cannot delete score record.');
+          }
+          return;
+        }
+
+        if (urlPath === '/@api/attendance' && req.method === 'POST') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.saveAttendance(payload);
+              if (!result.ok) {
+                sendJsonError(res, 400, result.error);
+                return;
+              }
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+            } catch (err) {
+              console.error('[SLIDE-DECK] attendance save error:', err);
+              sendJsonError(res, 500, 'Cannot save attendance record.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/attendance/batch' && req.method === 'POST') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.saveAttendanceBatch(payload);
+              if (!result.ok) {
+                sendJsonError(res, 400, result.error);
+                return;
+              }
+              sendJsonOk(res, { items: result.items, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+            } catch (err) {
+              console.error('[SLIDE-DECK] attendance batch save error:', err);
+              sendJsonError(res, 500, 'Cannot save attendance batch.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/attendance' && req.method === 'DELETE') {
+          if (!guardRequest(req, res, { requireToken: true, allowedMethods: ['DELETE'] })) return;
+          const id = parsedUrl.searchParams.get('id') || '';
+          try {
+            const result = store.deleteAttendance(id);
+            if (!result.ok) {
+              sendJsonError(res, 404, result.error);
+              return;
+            }
+            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+          } catch (err) {
+            console.error('[SLIDE-DECK] attendance delete error:', err);
+            sendJsonError(res, 500, 'Cannot delete attendance record.');
+          }
+          return;
+        }
+
+        if (urlPath === '/@api/tuition' && req.method === 'POST') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.saveTuition(payload);
+              if (!result.ok) {
+                sendJsonError(res, 400, result.error);
+                return;
+              }
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+            } catch (err) {
+              console.error('[SLIDE-DECK] tuition save error:', err);
+              sendJsonError(res, 500, 'Cannot save tuition record.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/tuition' && req.method === 'PUT') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['PUT'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.updateTuitionStatus(payload.id, payload.status);
+              if (!result.ok) {
+                sendJsonError(res, 400, result.error);
+                return;
+              }
+              sendJsonOk(res, { item: result.item, classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+            } catch (err) {
+              console.error('[SLIDE-DECK] tuition update error:', err);
+              sendJsonError(res, 500, 'Cannot update tuition status.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/tuition' && req.method === 'DELETE') {
+          if (!guardRequest(req, res, { requireToken: true, allowedMethods: ['DELETE'] })) return;
+          const id = parsedUrl.searchParams.get('id') || '';
+          try {
+            const result = store.deleteTuition(id);
+            if (!result.ok) {
+              sendJsonError(res, 404, result.error);
+              return;
+            }
+            sendJsonOk(res, { classes: result.classes, students: result.students, scores: result.scores, attendance: result.attendance, tuition: result.tuition });
+          } catch (err) {
+            console.error('[SLIDE-DECK] tuition delete error:', err);
+            sendJsonError(res, 500, 'Cannot delete tuition record.');
           }
           return;
         }

@@ -110,6 +110,12 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
   const classesPath = path.join(dataDir, 'classes.json');
   const studentsPath = path.join(dataDir, 'students.json');
   const scoresPath = path.join(dataDir, 'scores.json');
+  const attendancePath = path.join(dataDir, 'attendance.json');
+  const tuitionPath = path.join(dataDir, 'tuition.json');
+  const ATTENDANCE_STATUSES = new Set(['on_time', 'late', 'absent']);
+  const HOMEWORK_STATUSES = new Set(['on_time', 'late', 'unsubmitted']);
+  const FEE_CYCLES = new Set(['monthly', 'session', 'course']);
+  const TUITION_STATUSES = new Set(['unpaid', 'paid', 'overdue']);
 
   const todayIsoDate = () => {
     const d = new Date();
@@ -123,11 +129,19 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     const classes = readJsonArray(classesPath);
     const students = readJsonArray(studentsPath);
     const scores = readJsonArray(scoresPath);
-    return { classes, students, scores };
+    const attendance = readJsonArray(attendancePath);
+    const tuition = readJsonArray(tuitionPath);
+    return { classes, students, scores, attendance, tuition };
+  };
+
+  const cleanMoney = (val) => {
+    const num = Number(String(val ?? '').replace(/,/g, '').trim());
+    if (!Number.isFinite(num) || num < 0) return 0;
+    return Math.round(num);
   };
 
   const saveClass = (payload = {}) => {
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const reqId = cleanStr(payload.id, 40);
     const existingIdx = reqId ? classes.findIndex((c) => c.id === reqId) : -1;
     const existing = existingIdx >= 0 ? classes[existingIdx] : null;
@@ -143,6 +157,9 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
         .map((c) => String(c.code || '').toUpperCase())
         .filter(Boolean)
     );
+    const rawFeeCycle = cleanStr(payload.feeCycle, 24).toLowerCase();
+    const feeCycle = FEE_CYCLES.has(rawFeeCycle) ? rawFeeCycle : (existing?.feeCycle || 'monthly');
+    const feeAmount = payload.feeAmount !== undefined ? cleanMoney(payload.feeAmount) : cleanMoney(existing?.feeAmount);
     const now = new Date().toISOString();
     const item = {
       id: existing ? existing.id : `cls_${crypto.randomBytes(5).toString('hex')}`,
@@ -156,6 +173,8 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
       startDate: cleanDate(payload.startDate),
       endDate: cleanDate(payload.endDate),
       timeSlots: normalizeTimeSlots(payload.timeSlots),
+      feeAmount,
+      feeCycle,
       note: cleanStr(payload.note, 1500),
       archived: Boolean(payload.archived),
       createdAt: existing?.createdAt || now,
@@ -170,7 +189,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     }
 
     writeJsonAtomic(classesPath, nextClasses);
-    return { ok: true, item, classes: nextClasses, students, scores };
+    return { ok: true, item, classes: nextClasses, students, scores, attendance, tuition };
   };
 
   const deleteClass = (rawId) => {
@@ -178,7 +197,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (!id) {
       return { ok: false, error: 'Missing class id.' };
     }
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const nextClasses = classes.filter((c) => c.id !== id);
     if (nextClasses.length === classes.length) {
       return { ok: false, error: 'Class not found.' };
@@ -208,6 +227,8 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
       };
     });
 
+    const nextAttendance = attendance.filter((att) => att.classId !== id);
+    const nextTuition = tuition.filter((tu) => tu.classId !== id);
     writeJsonAtomic(classesPath, nextClasses);
     if (studentsChanged) {
       writeJsonAtomic(studentsPath, nextStudents);
@@ -215,11 +236,17 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (scoresChanged) {
       writeJsonAtomic(scoresPath, nextScores);
     }
-    return { ok: true, classes: nextClasses, students: nextStudents, scores: nextScores };
+    if (nextAttendance.length !== attendance.length) {
+      writeJsonAtomic(attendancePath, nextAttendance);
+    }
+    if (nextTuition.length !== tuition.length) {
+      writeJsonAtomic(tuitionPath, nextTuition);
+    }
+    return { ok: true, classes: nextClasses, students: nextStudents, scores: nextScores, attendance: nextAttendance, tuition: nextTuition };
   };
 
   const saveStudent = (payload = {}) => {
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const validClassIds = new Set(classes.map((c) => c.id));
     const reqId = cleanStr(payload.id, 40);
     const existingIdx = reqId ? students.findIndex((s) => s.id === reqId) : -1;
@@ -263,7 +290,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     }
 
     writeJsonAtomic(studentsPath, nextStudents);
-    return { ok: true, item, classes, students: nextStudents, scores };
+    return { ok: true, item, classes, students: nextStudents, scores, attendance, tuition };
   };
 
   const deleteStudent = (rawId) => {
@@ -271,21 +298,29 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (!id) {
       return { ok: false, error: 'Missing student id.' };
     }
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const nextStudents = students.filter((s) => s.id !== id);
     if (nextStudents.length === students.length) {
       return { ok: false, error: 'Student not found.' };
     }
     const nextScores = scores.filter((sc) => sc.studentId !== id);
+    const nextAttendance = attendance.filter((att) => att.studentId !== id);
+    const nextTuition = tuition.filter((tu) => tu.studentId !== id);
     writeJsonAtomic(studentsPath, nextStudents);
     if (nextScores.length !== scores.length) {
       writeJsonAtomic(scoresPath, nextScores);
     }
-    return { ok: true, classes, students: nextStudents, scores: nextScores };
+    if (nextAttendance.length !== attendance.length) {
+      writeJsonAtomic(attendancePath, nextAttendance);
+    }
+    if (nextTuition.length !== tuition.length) {
+      writeJsonAtomic(tuitionPath, nextTuition);
+    }
+    return { ok: true, classes, students: nextStudents, scores: nextScores, attendance: nextAttendance, tuition: nextTuition };
   };
 
   const saveScore = (payload = {}) => {
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const validStudentIds = new Set(students.map((s) => s.id));
     const validClassIds = new Set(classes.map((c) => c.id));
     const reqId = cleanStr(payload.id, 40);
@@ -333,11 +368,11 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     }
 
     writeJsonAtomic(scoresPath, nextScores);
-    return { ok: true, item, classes, students, scores: nextScores };
+    return { ok: true, item, classes, students, scores: nextScores, attendance, tuition };
   };
 
   const saveScoresBatch = (payload = {}) => {
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const validStudentIds = new Set(students.map((s) => s.id));
     const validClassIds = new Set(classes.map((c) => c.id));
 
@@ -380,7 +415,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
 
     const nextScores = [...created, ...scores];
     writeJsonAtomic(scoresPath, nextScores);
-    return { ok: true, items: created, classes, students, scores: nextScores };
+    return { ok: true, items: created, classes, students, scores: nextScores, attendance, tuition };
   };
 
   const deleteScore = (rawId) => {
@@ -388,13 +423,218 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (!id) {
       return { ok: false, error: 'Missing score id.' };
     }
-    const { classes, students, scores } = getAll();
+    const { classes, students, scores, attendance, tuition } = getAll();
     const nextScores = scores.filter((sc) => sc.id !== id);
     if (nextScores.length === scores.length) {
       return { ok: false, error: 'Score record not found.' };
     }
     writeJsonAtomic(scoresPath, nextScores);
-    return { ok: true, classes, students, scores: nextScores };
+    return { ok: true, classes, students, scores: nextScores, attendance, tuition };
+  };
+
+  const saveAttendance = (payload = {}) => {
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const validClassIds = new Set(classes.map((c) => c.id));
+    const validStudentIds = new Set(students.map((s) => s.id));
+    const classId = cleanStr(payload.classId, 40);
+    const studentId = cleanStr(payload.studentId, 40);
+    if (!classId || !validClassIds.has(classId)) {
+      return { ok: false, error: 'Selected class not found.' };
+    }
+    if (!studentId || !validStudentIds.has(studentId)) {
+      return { ok: false, error: 'Please select a valid student.' };
+    }
+
+    const date = cleanDate(payload.date) || todayIsoDate();
+    const rawAtt = cleanStr(payload.attendance, 24).toLowerCase();
+    const rawHw = cleanStr(payload.homework, 24).toLowerCase();
+    const attStatus = ATTENDANCE_STATUSES.has(rawAtt) ? rawAtt : 'on_time';
+    const hwStatus = HOMEWORK_STATUSES.has(rawHw) ? rawHw : 'on_time';
+    const reqId = cleanStr(payload.id, 40);
+    let existingIdx = reqId ? attendance.findIndex((a) => a.id === reqId) : -1;
+    if (existingIdx < 0) {
+      existingIdx = attendance.findIndex((a) => a.classId === classId && a.studentId === studentId && a.date === date);
+    }
+    const existing = existingIdx >= 0 ? attendance[existingIdx] : null;
+    const now = new Date().toISOString();
+    const item = {
+      id: existing ? existing.id : `att_${crypto.randomBytes(5).toString('hex')}`,
+      classId,
+      studentId,
+      date,
+      attendance: attStatus,
+      homework: hwStatus,
+      note: cleanStr(payload.note, 400),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    const nextAttendance = [...attendance];
+    if (existingIdx >= 0) {
+      nextAttendance[existingIdx] = item;
+    } else {
+      nextAttendance.unshift(item);
+    }
+    writeJsonAtomic(attendancePath, nextAttendance);
+    return { ok: true, item, classes, students, scores, attendance: nextAttendance, tuition };
+  };
+
+  const saveAttendanceBatch = (payload = {}) => {
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const validClassIds = new Set(classes.map((c) => c.id));
+    const validStudentIds = new Set(students.map((s) => s.id));
+    const classId = cleanStr(payload.classId, 40);
+    if (!classId || !validClassIds.has(classId)) {
+      return { ok: false, error: 'Selected class not found.' };
+    }
+
+    const date = cleanDate(payload.date) || todayIsoDate();
+    const rawEntries = Array.isArray(payload.entries) ? payload.entries : [];
+    const nextAttendance = [...attendance];
+    const now = new Date().toISOString();
+    const saved = [];
+
+    for (const entry of rawEntries.slice(0, 120)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const studentId = cleanStr(entry.studentId, 40);
+      if (!studentId || !validStudentIds.has(studentId)) continue;
+      const rawAtt = cleanStr(entry.attendance, 24).toLowerCase();
+      const rawHw = cleanStr(entry.homework, 24).toLowerCase();
+      const attStatus = ATTENDANCE_STATUSES.has(rawAtt) ? rawAtt : 'on_time';
+      const hwStatus = HOMEWORK_STATUSES.has(rawHw) ? rawHw : 'on_time';
+      const existingIdx = nextAttendance.findIndex(
+        (a) => a.classId === classId && a.studentId === studentId && a.date === date
+      );
+      const existing = existingIdx >= 0 ? nextAttendance[existingIdx] : null;
+      const item = {
+        id: existing ? existing.id : `att_${crypto.randomBytes(5).toString('hex')}`,
+        classId,
+        studentId,
+        date,
+        attendance: attStatus,
+        homework: hwStatus,
+        note: cleanStr(entry.note, 400),
+        createdAt: existing?.createdAt || now,
+        updatedAt: now
+      };
+      if (existingIdx >= 0) {
+        nextAttendance[existingIdx] = item;
+      } else {
+        nextAttendance.unshift(item);
+      }
+      saved.push(item);
+    }
+
+    if (saved.length === 0) {
+      return { ok: false, error: 'No student attendance records provided.' };
+    }
+    writeJsonAtomic(attendancePath, nextAttendance);
+    return { ok: true, items: saved, classes, students, scores, attendance: nextAttendance, tuition };
+  };
+
+  const deleteAttendance = (rawId) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) {
+      return { ok: false, error: 'Missing attendance id.' };
+    }
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const nextAttendance = attendance.filter((a) => a.id !== id);
+    if (nextAttendance.length === attendance.length) {
+      return { ok: false, error: 'Attendance record not found.' };
+    }
+    writeJsonAtomic(attendancePath, nextAttendance);
+    return { ok: true, classes, students, scores, attendance: nextAttendance, tuition };
+  };
+
+  const saveTuition = (payload = {}) => {
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const validClassIds = new Set(classes.map((c) => c.id));
+    const classId = cleanStr(payload.classId, 40);
+    if (!classId || !validClassIds.has(classId)) {
+      return { ok: false, error: 'Selected class not found.' };
+    }
+    const studentId = cleanStr(payload.studentId, 40);
+    const matchedStu = studentId ? students.find((s) => s.id === studentId) : null;
+    const studentName = cleanStr(matchedStu?.name || payload.studentName, 120);
+    if (!studentName) {
+      return { ok: false, error: 'Student name is required.' };
+    }
+    const periodLabel = cleanStr(payload.periodLabel, 80);
+    if (!periodLabel) {
+      return { ok: false, error: 'Billing period is required.' };
+    }
+    const amount = cleanMoney(payload.amount);
+    const rawStatus = cleanStr(payload.status, 24).toLowerCase();
+    const status = TUITION_STATUSES.has(rawStatus) ? rawStatus : 'unpaid';
+    const dueDate = cleanDate(payload.dueDate);
+    const paidDate = status === 'paid' ? (cleanDate(payload.paidDate) || todayIsoDate()) : '';
+    const reqId = cleanStr(payload.id, 40);
+    const existingIdx = reqId ? tuition.findIndex((t) => t.id === reqId) : -1;
+    const existing = existingIdx >= 0 ? tuition[existingIdx] : null;
+    const now = new Date().toISOString();
+
+    const item = {
+      id: existing ? existing.id : `tui_${crypto.randomBytes(5).toString('hex')}`,
+      classId,
+      studentId: matchedStu?.id || studentId,
+      studentName,
+      periodLabel,
+      amount,
+      dueDate,
+      paidDate,
+      status,
+      note: cleanStr(payload.note, 400),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    const nextTuition = [...tuition];
+    if (existingIdx >= 0) {
+      nextTuition[existingIdx] = item;
+    } else {
+      nextTuition.unshift(item);
+    }
+    writeJsonAtomic(tuitionPath, nextTuition);
+    return { ok: true, item, classes, students, scores, attendance, tuition: nextTuition };
+  };
+
+  const updateTuitionStatus = (rawId, rawStatus) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) {
+      return { ok: false, error: 'Missing tuition id.' };
+    }
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const idx = tuition.findIndex((t) => t.id === id);
+    if (idx < 0) {
+      return { ok: false, error: 'Tuition record not found.' };
+    }
+    const cleanStatus = cleanStr(rawStatus, 24).toLowerCase();
+    const nextStatus = TUITION_STATUSES.has(cleanStatus) ? cleanStatus : 'unpaid';
+    const existing = tuition[idx];
+    const updated = {
+      ...existing,
+      status: nextStatus,
+      paidDate: nextStatus === 'paid' ? (existing.paidDate || todayIsoDate()) : '',
+      updatedAt: new Date().toISOString()
+    };
+    const nextTuition = [...tuition];
+    nextTuition[idx] = updated;
+    writeJsonAtomic(tuitionPath, nextTuition);
+    return { ok: true, item: updated, classes, students, scores, attendance, tuition: nextTuition };
+  };
+
+  const deleteTuition = (rawId) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) {
+      return { ok: false, error: 'Missing tuition id.' };
+    }
+    const { classes, students, scores, attendance, tuition } = getAll();
+    const nextTuition = tuition.filter((t) => t.id !== id);
+    if (nextTuition.length === tuition.length) {
+      return { ok: false, error: 'Tuition record not found.' };
+    }
+    writeJsonAtomic(tuitionPath, nextTuition);
+    return { ok: true, classes, students, scores, attendance, tuition: nextTuition };
   };
 
   return {
@@ -406,8 +646,16 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     saveScore,
     saveScoresBatch,
     deleteScore,
+    saveAttendance,
+    saveAttendanceBatch,
+    deleteAttendance,
+    saveTuition,
+    updateTuitionStatus,
+    deleteTuition,
     classesPath,
     studentsPath,
-    scoresPath
+    scoresPath,
+    attendancePath,
+    tuitionPath
   };
 }

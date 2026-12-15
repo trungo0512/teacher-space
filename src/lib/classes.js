@@ -107,6 +107,68 @@ export function formatTimeSlots(timeSlots, lang = 'vi') {
     .join(' | ');
 }
 
+export const ATTENDANCE_STATUS_OPTIONS = ['on_time', 'late', 'absent'];
+export const HOMEWORK_STATUS_OPTIONS = ['on_time', 'late', 'unsubmitted'];
+
+export function computeAttendanceHomeworkStats(records = []) {
+  const list = Array.isArray(records) ? records : [];
+  const att = { on_time: 0, late: 0, absent: 0, rate: null };
+  const hw = { on_time: 0, late: 0, unsubmitted: 0, rate: null };
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    if (r.attendance === 'late') att.late += 1;
+    else if (r.attendance === 'absent') att.absent += 1;
+    else att.on_time += 1;
+
+    if (r.homework === 'late') hw.late += 1;
+    else if (r.homework === 'unsubmitted') hw.unsubmitted += 1;
+    else hw.on_time += 1;
+  }
+  const total = att.on_time + att.late + att.absent;
+  if (total > 0) {
+    att.rate = Math.round(((att.on_time + att.late) / total) * 100);
+    hw.rate = Math.round(((hw.on_time + hw.late) / total) * 100);
+  }
+  return { total, att, hw };
+}
+
+export function formatCurrencyCompact(amount) {
+  const n = Math.round(Number(amount || 0));
+  if (!Number.isFinite(n)) return '0';
+  return n.toLocaleString('en-US');
+}
+
+export function computeTuitionStats(records = []) {
+  const list = Array.isArray(records) ? records : [];
+  let paidCount = 0;
+  let unpaidCount = 0;
+  let overdueCount = 0;
+  let paidAmount = 0;
+  let totalAmount = 0;
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    const amt = Math.max(0, Math.round(Number(r.amount || 0)));
+    totalAmount += amt;
+    if (r.status === 'paid') {
+      paidCount += 1;
+      paidAmount += amt;
+    } else if (r.status === 'overdue') {
+      overdueCount += 1;
+    } else {
+      unpaidCount += 1;
+    }
+  }
+  return {
+    totalCount: list.length,
+    paidCount,
+    unpaidCount,
+    overdueCount,
+    totalAmount,
+    paidAmount,
+    unpaidAmount: Math.max(0, totalAmount - paidAmount)
+  };
+}
+
 export async function fetchClassesData() {
   const resp = await dkFetch('/@api/classes');
   const data = await resp.json().catch(() => ({}));
@@ -116,7 +178,9 @@ export async function fetchClassesData() {
   return {
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -134,7 +198,9 @@ export async function saveClassItem(payload) {
     item: data.item,
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -149,7 +215,9 @@ export async function deleteClassItem(id) {
   return {
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -167,7 +235,9 @@ export async function saveStudentItem(payload) {
     item: data.item,
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -182,7 +252,9 @@ export async function deleteStudentItem(id) {
   return {
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -200,7 +272,9 @@ export async function saveScoreItem(payload) {
     item: data.item,
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -218,7 +292,9 @@ export async function saveScoresBatch(payload) {
     items: Array.isArray(data.items) ? data.items : [],
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }
 
@@ -233,6 +309,122 @@ export async function deleteScoreItem(id) {
   return {
     classes: Array.isArray(data.classes) ? data.classes : [],
     students: Array.isArray(data.students) ? data.students : [],
-    scores: Array.isArray(data.scores) ? data.scores : []
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function saveAttendanceItem(payload) {
+  const resp = await dkFetch('/@api/attendance', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot save attendance record.');
+  }
+  return {
+    item: data.item,
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function saveAttendanceBatch(payload) {
+  const resp = await dkFetch('/@api/attendance/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot save class attendance.');
+  }
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function deleteAttendanceItem(id) {
+  const resp = await dkFetch(`/@api/attendance?id=${encodeURIComponent(String(id || ''))}`, {
+    method: 'DELETE'
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot delete attendance record.');
+  }
+  return {
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function saveTuitionItem(payload) {
+  const resp = await dkFetch('/@api/tuition', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot save tuition record.');
+  }
+  return {
+    item: data.item,
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function updateTuitionStatusItem(id, status) {
+  const resp = await dkFetch('/@api/tuition', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: String(id || ''), status: String(status || 'unpaid') })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot update tuition status.');
+  }
+  return {
+    item: data.item,
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
+  };
+}
+
+export async function deleteTuitionItem(id) {
+  const resp = await dkFetch(`/@api/tuition?id=${encodeURIComponent(String(id || ''))}`, {
+    method: 'DELETE'
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot delete tuition record.');
+  }
+  return {
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    students: Array.isArray(data.students) ? data.students : [],
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    attendance: Array.isArray(data.attendance) ? data.attendance : [],
+    tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
 }

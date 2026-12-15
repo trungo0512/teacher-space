@@ -30,8 +30,8 @@ No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 
   - Local calendar and to-do tracker with optional 1-click read-only **Google Calendar** sync (180-day default range or custom start date; never writes back to Google).
 - **Editorial 16:9 Slide Deck & Slide Studio (`E`)**:
   - 10 structured layouts on a toggleable graph-paper canvas (`G`), animated highlighter sweeps, docked live editor, and drag-to-reorder slides.
-- **Classes, Documents Presenter (`Docs`) & Whiteboard (`Board`)**:
-  - Multi-class student rosters (`data/` excluded from Git), fullscreen PDF / `.docx` / `.doc` / `.pptx` viewer, infinite Excalidraw canvas with KaTeX Formula (`K`), 3D Solid Geometry (`J`), Function Plotter (`Y`), and Charts (`B`).
+- **Classes (Attendance, Homework & Tuition Tracking), Documents Presenter (`Docs`) & Whiteboard (`Board`)**:
+  - Multi-class student rosters (`data/` excluded from Git) with class-level **Attendance** (`On time / Late / Absent`), **Homework** (`On time / Late / Unsubmitted`), and **Tuition** (`Paid / Unpaid / Overdue` with default class fee, collection summary, and 1-click Mark Paid), batch check-in drawer, and per-student collapsible `See more` history accordions; fullscreen PDF / `.docx` / `.doc` / `.pptx` viewer; and infinite Excalidraw canvas with KaTeX Formula (`K`), 3D Solid Geometry (`J`), Function Plotter (`Y`), and Charts (`B`).
 - **Color Palettes (Light & Dark) & Bilingual UI (`EN / VN`)**:
   - Instant switching across 5 palettes (`Lucky Charm`, `Summer Vibe`, `Deep Lake`, `Starry Night`, `Neon Tokyo`) and English / Vietnamese UI.
 
