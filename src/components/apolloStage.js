@@ -17,7 +17,15 @@ import {
 import { validateApolloAction } from '../lib/apolloActions.js';
 import { markdownToSafeHtml, safeSetHTML, sanitizeNoDashes } from '../lib/apolloSanitizer.js';
 import { dkFetch } from '../lib/apiClient.js';
-import { fetchClassesData, saveClassItem, saveStudentItem } from '../lib/classes.js';
+import {
+  fetchClassesData,
+  formatCurrencyCompact,
+  saveAttendanceItem,
+  saveClassItem,
+  saveStudentItem,
+  saveTuitionItem,
+  updateTuitionStatusItem
+} from '../lib/classes.js';
 import { getLang } from '../lib/i18n.js';
 import { deleteMailMessage, scheduleEmail, sendMailMessage } from '../lib/mailClient.js';
 
@@ -101,6 +109,9 @@ function formatFriendlyActionBadge(rawType, isVi) {
     create_student: isVi ? 'Học viên' : 'Student',
     create_students: isVi ? 'Học viên' : 'Students',
     add_score: isVi ? 'Bảng điểm' : 'Score',
+    log_attendance_homework: isVi ? 'Điểm danh & BTVN' : 'Attendance & HW',
+    add_tuition: isVi ? 'Học phí' : 'Tuition',
+    update_tuition_status: isVi ? 'Thu học phí' : 'Tuition Status',
     send_email: 'Email',
     schedule_email: isVi ? 'Hẹn giờ Email' : 'Schedule Email',
     delete_email: isVi ? 'Xóa Email' : 'Delete Email'
@@ -287,25 +298,29 @@ export function mountApolloStage(
       : lbl('Cấu hình AI', 'Setup AI');
   }
 
+  async function resolveClassAndStudent(proposalObj) {
+    const { classes, students } = await fetchClassesData();
+    let studentId = proposalObj.studentId || '';
+    if (!studentId && proposalObj.studentName) {
+      const needle = String(proposalObj.studentName).toLowerCase();
+      const foundStu = students.find((s) => String(s.name || '').toLowerCase().includes(needle));
+      if (foundStu) studentId = foundStu.id;
+    }
+    let classId = proposalObj.classId || '';
+    if (!classId && proposalObj.classCode) {
+      const cNeedle = String(proposalObj.classCode).toLowerCase();
+      const foundCls = classes.find((c) => `${c.code || ''} ${c.name || ''}`.toLowerCase().includes(cNeedle));
+      if (foundCls) classId = foundCls.id;
+    }
+    return { classes, students, classId, studentId };
+  }
+
   async function executeProposalAction(proposalObj) {
     if (!proposalObj || typeof proposalObj !== 'object') return { ok: false, error: 'Invalid proposal.' };
 
     if (proposalObj.type === 'add_score') {
-      const { classes, students } = await fetchClassesData();
-      let studentId = proposalObj.studentId || '';
-      if (!studentId && proposalObj.studentName) {
-        const needle = String(proposalObj.studentName).toLowerCase();
-        const foundStu = students.find((s) => String(s.name || '').toLowerCase().includes(needle));
-        if (foundStu) studentId = foundStu.id;
-      }
+      const { classId, studentId } = await resolveClassAndStudent(proposalObj);
       if (!studentId) throw new Error(lbl('Không tìm thấy học sinh để nhập điểm.', 'Matching student not found.'));
-
-      let classId = proposalObj.classId || '';
-      if (!classId && proposalObj.classCode) {
-        const cNeedle = String(proposalObj.classCode).toLowerCase();
-        const foundCls = classes.find((c) => `${c.code || ''} ${c.name || ''}`.toLowerCase().includes(cNeedle));
-        if (foundCls) classId = foundCls.id;
-      }
 
       const resp = await dkFetch('/@api/scores', {
         method: 'POST',
@@ -322,6 +337,48 @@ export function mountApolloStage(
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.ok) throw new Error(data.error || 'Cannot save score.');
       return { ok: true, kind: 'classes', id: classId };
+    }
+
+    if (proposalObj.type === 'log_attendance_homework') {
+      const { classId, studentId } = await resolveClassAndStudent(proposalObj);
+      if (!classId || !studentId) {
+        throw new Error(lbl('Không tìm thấy lớp hoặc học viên tương ứng.', 'Matching class or student not found.'));
+      }
+      await saveAttendanceItem({
+        classId,
+        studentId,
+        date: proposalObj.date || '',
+        attendance: proposalObj.attendance || 'on_time',
+        homework: proposalObj.homework || 'on_time',
+        note: proposalObj.note || ''
+      });
+      return { ok: true, kind: 'classes', id: classId };
+    }
+
+    if (proposalObj.type === 'add_tuition') {
+      const { classId, studentId } = await resolveClassAndStudent(proposalObj);
+      if (!classId || !proposalObj.studentName) {
+        throw new Error(lbl('Thiếu lớp hoặc tên học viên để ghi học phí.', 'Missing class or student name for tuition.'));
+      }
+      await saveTuitionItem({
+        classId,
+        studentId,
+        studentName: proposalObj.studentName,
+        periodLabel: proposalObj.periodLabel || '',
+        amount: Number(proposalObj.amount || 0),
+        dueDate: proposalObj.dueDate || '',
+        status: proposalObj.status || 'unpaid',
+        note: proposalObj.note || ''
+      });
+      return { ok: true, kind: 'classes', id: classId };
+    }
+
+    if (proposalObj.type === 'update_tuition_status') {
+      if (!proposalObj.tuitionId) {
+        throw new Error(lbl('Thiếu mã khoản học phí để cập nhật.', 'Missing tuition record id.'));
+      }
+      await updateTuitionStatusItem(proposalObj.tuitionId, proposalObj.nextStatus || 'paid');
+      return { ok: true, kind: 'classes', id: proposalObj.classId || '' };
     }
 
     if (proposalObj.type === 'send_email') {
@@ -693,6 +750,39 @@ export function mountApolloStage(
         <div class="apollo-art-kv">
           <div><span>${lbl('Môn / Kỹ năng', 'Subject')}</span><strong>${escapeHtml(p.subject || '')}</strong></div>
           <div><span>${lbl('Điểm số', 'Score')}</span><strong>${escapeHtml(p.score || '')}</strong></div>
+          ${p.note ? `<div><span>${lbl('Ghi chú', 'Note')}</span><strong>${escapeHtml(p.note)}</strong></div>` : ''}
+        </div>
+      `;
+    } else if (p.type === 'log_attendance_homework') {
+      const attMap = { on_time: lbl('Đúng giờ', 'On time'), late: lbl('Đi trễ', 'Late'), absent: lbl('Vắng', 'Absent') };
+      const hwMap = { on_time: lbl('Đủ & đúng hạn', 'On time'), late: lbl('Nộp trễ', 'Late'), unsubmitted: lbl('Chưa nộp', 'Unsubmitted') };
+      bodyHtml = `
+        <div class="apollo-art-meta">
+          <span class="apollo-art-badge">${escapeHtml(formatFriendlyActionBadge(p.type, isVi()))}</span>
+          ${p.classCode ? `<span>@${escapeHtml(p.classCode)}</span>` : ''}
+        </div>
+        <h3 class="apollo-art-title">${escapeHtml(p.studentName || '')}</h3>
+        <div class="apollo-art-kv">
+          ${p.date ? `<div><span>${lbl('Ngày học', 'Date')}</span><strong>${escapeHtml(p.date)}</strong></div>` : ''}
+          <div><span>${lbl('Điểm danh', 'Attendance')}</span><strong>${escapeHtml(attMap[p.attendance] || p.attendance || '')}</strong></div>
+          <div><span>${lbl('Bài tập về nhà', 'Homework')}</span><strong>${escapeHtml(hwMap[p.homework] || p.homework || '')}</strong></div>
+          ${p.note ? `<div><span>${lbl('Ghi chú', 'Note')}</span><strong>${escapeHtml(p.note)}</strong></div>` : ''}
+        </div>
+      `;
+    } else if (p.type === 'add_tuition' || p.type === 'update_tuition_status') {
+      const stMap = { paid: lbl('Đã thu', 'Paid'), unpaid: lbl('Chưa đóng', 'Unpaid'), overdue: lbl('Quá hạn', 'Overdue') };
+      const shownStatus = p.type === 'update_tuition_status' ? p.nextStatus : p.status;
+      bodyHtml = `
+        <div class="apollo-art-meta">
+          <span class="apollo-art-badge">${escapeHtml(formatFriendlyActionBadge(p.type, isVi()))}</span>
+          ${p.classCode ? `<span>@${escapeHtml(p.classCode)}</span>` : ''}
+        </div>
+        <h3 class="apollo-art-title">${escapeHtml(p.studentName || '')}</h3>
+        <div class="apollo-art-kv">
+          <div><span>${lbl('Kỳ học phí', 'Billing Period')}</span><strong>${escapeHtml(p.periodLabel || '')}</strong></div>
+          <div><span>${lbl('Số tiền', 'Amount')}</span><strong>${escapeHtml(formatCurrencyCompact(p.amount || 0))}</strong></div>
+          <div><span>${lbl('Trạng thái', 'Status')}</span><strong>${escapeHtml(stMap[shownStatus] || shownStatus || '')}</strong></div>
+          ${p.dueDate ? `<div><span>${lbl('Hạn đóng', 'Due Date')}</span><strong>${escapeHtml(p.dueDate)}</strong></div>` : ''}
           ${p.note ? `<div><span>${lbl('Ghi chú', 'Note')}</span><strong>${escapeHtml(p.note)}</strong></div>` : ''}
         </div>
       `;
@@ -1276,8 +1366,8 @@ export function mountApolloStage(
           selectedProposal = entry;
           setRightOpen(true, 'artifact');
           renderFeed();
-          const neverAutoMail = ['send_email', 'schedule_email', 'delete_email'].includes(evt.proposal?.type);
-          if (executionMode === 'auto' && !neverAutoMail) {
+          const neverAutoActions = ['send_email', 'schedule_email', 'delete_email', 'add_tuition', 'update_tuition_status'];
+          if (executionMode === 'auto' && !neverAutoActions.includes(evt.proposal?.type)) {
             applyProposalEntry(entry, { openAfter: false });
           }
         } else if (evt.type === 'memory_saved' && evt.id && evt.text) {

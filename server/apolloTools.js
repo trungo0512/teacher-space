@@ -491,6 +491,8 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
             schedule: formatTimeSlots(c.timeSlots),
             startDate: c.startDate || '',
             endDate: c.endDate || '',
+            feeAmount: Number(c.feeAmount || 0),
+            feeCycle: c.feeCycle || 'monthly',
             studentCount: students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(c.id)).length
           }));
 
@@ -559,6 +561,166 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
           if (rows.length >= 20) break;
         }
         return capResult({ count: rows.length, scores: rows });
+      }
+    },
+    {
+      name: 'get_class_attendance_homework',
+      group: 'classes',
+      mutating: false,
+      statusVi: 'Dang kiem tra chuyen can va bai tap ve nha...',
+      statusEn: 'Checking attendance and homework logs...',
+      description: 'Read class attendance (on_time, late, absent) and homework completion (on_time, late, unsubmitted) summary and recent records.',
+      parameters: {
+        type: 'object',
+        properties: {
+          classCode: { type: 'string', description: 'Optional class code or name filter' },
+          studentName: { type: 'string', description: 'Optional student name filter' },
+          limit: { type: 'number', description: 'Max records to return (default 20, max 40)' }
+        },
+        additionalProperties: false
+      },
+      async execute({ classCode = '', studentName = '', limit = 20 } = {}) {
+        const { classes, students, attendance } = classesStore.getAll();
+        const clsNeedle = cleanStr(classCode, 40).toLowerCase();
+        const stuNeedle = cleanStr(studentName, 60).toLowerCase();
+        const maxRows = Math.max(1, Math.min(40, Number(limit) || 20));
+        const clsById = new Map(classes.map((c) => [c.id, c]));
+        const stuById = new Map(students.map((s) => [s.id, s]));
+
+        const matched = [];
+        for (const row of attendance) {
+          if (!row || typeof row !== 'object') continue;
+          const cls = clsById.get(row.classId);
+          const stu = stuById.get(row.studentId);
+          const cCode = cleanStr(cls?.code || '', 20);
+          const cName = cleanStr(cls?.name || '', 60);
+          const sName = cleanStr(stu?.name || row.studentId, 60);
+          if (clsNeedle && !`${cCode} ${cName}`.toLowerCase().includes(clsNeedle)) continue;
+          if (stuNeedle && !sName.toLowerCase().includes(stuNeedle)) continue;
+          matched.push({
+            id: row.id,
+            date: row.date || '',
+            classCode: cCode,
+            className: cName,
+            studentName: sName,
+            attendance: row.attendance || 'on_time',
+            homework: row.homework || 'on_time',
+            note: cleanStr(row.note, 90)
+          });
+        }
+
+        let attOnTime = 0;
+        let attLate = 0;
+        let attAbsent = 0;
+        let hwOnTime = 0;
+        let hwLate = 0;
+        let hwUnsubmitted = 0;
+        for (const r of matched) {
+          if (r.attendance === 'late') attLate += 1;
+          else if (r.attendance === 'absent') attAbsent += 1;
+          else attOnTime += 1;
+          if (r.homework === 'late') hwLate += 1;
+          else if (r.homework === 'unsubmitted') hwUnsubmitted += 1;
+          else hwOnTime += 1;
+        }
+        const total = matched.length;
+        return capResult({
+          summary: {
+            total,
+            attOnTime,
+            attLate,
+            attAbsent,
+            attendanceRate: total ? Math.round(((attOnTime + attLate) / total) * 100) : null,
+            hwOnTime,
+            hwLate,
+            hwUnsubmitted,
+            homeworkRate: total ? Math.round(((hwOnTime + hwLate) / total) * 100) : null
+          },
+          records: matched.slice(0, maxRows)
+        });
+      }
+    },
+    {
+      name: 'get_class_tuition',
+      group: 'classes',
+      mutating: false,
+      statusVi: 'Dang kiem tra tinh hinh hoc phi...',
+      statusEn: 'Checking class tuition records...',
+      description: 'Read class tuition collection summary and student payment records filtered by class, student, or status (paid, unpaid, overdue, all).',
+      parameters: {
+        type: 'object',
+        properties: {
+          classCode: { type: 'string', description: 'Optional class code or name filter' },
+          studentName: { type: 'string', description: 'Optional student name filter' },
+          status: { type: 'string', description: 'Optional status filter: paid, unpaid, overdue, or all' }
+        },
+        additionalProperties: false
+      },
+      async execute({ classCode = '', studentName = '', status = 'all' } = {}) {
+        const { classes, students, tuition } = classesStore.getAll();
+        const clsNeedle = cleanStr(classCode, 40).toLowerCase();
+        const stuNeedle = cleanStr(studentName, 60).toLowerCase();
+        const statusFilter = cleanStr(status, 20).toLowerCase() || 'all';
+        const clsById = new Map(classes.map((c) => [c.id, c]));
+        const stuById = new Map(students.map((s) => [s.id, s]));
+
+        const matched = [];
+        for (const row of tuition) {
+          if (!row || typeof row !== 'object') continue;
+          const cls = clsById.get(row.classId);
+          const stu = stuById.get(row.studentId);
+          const cCode = cleanStr(cls?.code || '', 20);
+          const cName = cleanStr(cls?.name || '', 60);
+          const sName = cleanStr(stu?.name || row.studentName || row.studentId, 60);
+          const rowStatus = cleanStr(row.status || 'unpaid', 20).toLowerCase();
+          if (clsNeedle && !`${cCode} ${cName}`.toLowerCase().includes(clsNeedle)) continue;
+          if (stuNeedle && !sName.toLowerCase().includes(stuNeedle)) continue;
+          if (statusFilter !== 'all' && rowStatus !== statusFilter) continue;
+          matched.push({
+            id: row.id,
+            classId: row.classId || '',
+            classCode: cCode,
+            className: cName,
+            studentId: row.studentId || '',
+            studentName: sName,
+            periodLabel: cleanStr(row.periodLabel, 60),
+            amount: Number(row.amount || 0),
+            status: rowStatus,
+            dueDate: row.dueDate || '',
+            paidDate: row.paidDate || '',
+            note: cleanStr(row.note, 90)
+          });
+        }
+
+        let paidCount = 0;
+        let unpaidCount = 0;
+        let overdueCount = 0;
+        let totalAmount = 0;
+        let paidAmount = 0;
+        for (const r of matched) {
+          const amt = Math.max(0, Math.round(Number(r.amount || 0)));
+          totalAmount += amt;
+          if (r.status === 'paid') {
+            paidCount += 1;
+            paidAmount += amt;
+          } else if (r.status === 'overdue') {
+            overdueCount += 1;
+          } else {
+            unpaidCount += 1;
+          }
+        }
+        return capResult({
+          summary: {
+            totalCount: matched.length,
+            paidCount,
+            unpaidCount,
+            overdueCount,
+            totalAmount,
+            paidAmount,
+            remainingAmount: Math.max(0, totalAmount - paidAmount)
+          },
+          records: matched.slice(0, 30)
+        });
       }
     },
     {
@@ -1159,6 +1321,214 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       }
     },
     {
+      name: 'propose_log_attendance_homework',
+      group: 'classes',
+      mutating: true,
+      statusVi: 'Dang chuan bi ghi diem danh va bai tap...',
+      statusEn: 'Preparing attendance and homework log...',
+      description: 'Log or update attendance (on_time, late, absent) and homework (on_time, late, unsubmitted) for a student in a class. Auto mode applies immediately; Manual mode shows Apply card.',
+      parameters: {
+        type: 'object',
+        properties: {
+          classCode: { type: 'string', description: 'Class code or name' },
+          studentName: { type: 'string', description: 'Student full or partial name' },
+          date: { type: 'string', description: 'Session date YYYY-MM-DD or DD/MM/YYYY' },
+          attendance: { type: 'string', description: 'on_time, late, or absent' },
+          homework: { type: 'string', description: 'on_time, late, or unsubmitted' },
+          note: { type: 'string' }
+        },
+        required: ['classCode', 'studentName'],
+        additionalProperties: false
+      },
+      async execute(args = {}, { executionMode = 'manual' } = {}) {
+        const { classes, students } = classesStore.getAll();
+        const cNeedle = cleanStr(args.classCode, 40).toLowerCase();
+        const sNeedle = cleanStr(args.studentName, 80).toLowerCase();
+        const cls = classes.find((c) => `${c.code || ''} ${c.name || ''}`.toLowerCase().includes(cNeedle));
+        const student = students.find((s) => String(s.name || '').toLowerCase().includes(sNeedle));
+        const att = ['on_time', 'late', 'absent'].includes(cleanStr(args.attendance || 'on_time', 20).toLowerCase())
+          ? cleanStr(args.attendance || 'on_time', 20).toLowerCase()
+          : 'on_time';
+        const hw = ['on_time', 'late', 'unsubmitted'].includes(cleanStr(args.homework || 'on_time', 20).toLowerCase())
+          ? cleanStr(args.homework || 'on_time', 20).toLowerCase()
+          : 'on_time';
+        const dateVal = cleanStr(args.date || '', 24);
+        const noteVal = cleanStr(args.note || '', 300);
+
+        if (executionMode === 'auto' && cls && student) {
+          const saved = classesStore.saveAttendance({
+            classId: cls.id,
+            studentId: student.id,
+            date: dateVal,
+            attendance: att,
+            homework: hw,
+            note: noteVal
+          });
+          if (saved.ok) {
+            return {
+              autoApplied: true,
+              savedAttendance: {
+                classCode: cls.code,
+                student: student.name,
+                date: saved.item.date,
+                attendance: saved.item.attendance,
+                homework: saved.item.homework,
+                note: saved.item.note
+              }
+            };
+          }
+        }
+
+        const cLabel = cls?.code || cleanStr(args.classCode, 16);
+        const sLabel = student?.name || cleanStr(args.studentName, 50);
+        return {
+          proposal: toCompactActionProposal(
+            'log_attendance_homework',
+            {
+              classId: cls?.id || '',
+              classCode: cls?.code || cleanStr(args.classCode, 16),
+              className: cls?.name || '',
+              studentId: student?.id || '',
+              studentName: sLabel,
+              date: dateVal,
+              attendance: att,
+              homework: hw,
+              note: noteVal
+            },
+            `Log attendance (${att}) & homework (${hw}) for ${sLabel} (${cLabel})`
+          )
+        };
+      }
+    },
+    {
+      name: 'propose_add_tuition',
+      group: 'classes',
+      mutating: true,
+      statusVi: 'Dang tao de xuat khoan hoc phi...',
+      statusEn: 'Preparing tuition record proposal...',
+      description: 'Propose adding a tuition billing record for a student in a class. ALWAYS requires 1-click user confirmation even in Auto mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          classCode: { type: 'string', description: 'Class code or name' },
+          studentName: { type: 'string', description: 'Student full or partial name' },
+          periodLabel: { type: 'string', description: 'Billing period (e.g. Dec 2026 or Course 1)' },
+          amount: { type: 'number', description: 'Tuition amount in VND (defaults to class feeAmount if omitted)' },
+          dueDate: { type: 'string', description: 'Due date YYYY-MM-DD or DD/MM/YYYY' },
+          status: { type: 'string', description: 'paid, unpaid, or overdue (default unpaid)' },
+          note: { type: 'string' }
+        },
+        required: ['classCode', 'studentName', 'periodLabel'],
+        additionalProperties: false
+      },
+      async execute(args = {}) {
+        const { classes, students } = classesStore.getAll();
+        const cNeedle = cleanStr(args.classCode, 40).toLowerCase();
+        const sNeedle = cleanStr(args.studentName, 80).toLowerCase();
+        const cls = classes.find((c) => `${c.code || ''} ${c.name || ''}`.toLowerCase().includes(cNeedle));
+        const student = students.find((s) => String(s.name || '').toLowerCase().includes(sNeedle));
+        const rawAmt = Number(args.amount);
+        const amount = Number.isFinite(rawAmt) && rawAmt > 0 ? Math.round(rawAmt) : Math.max(0, Math.round(Number(cls?.feeAmount || 0)));
+        const rawStatus = cleanStr(args.status || 'unpaid', 20).toLowerCase();
+        const status = ['paid', 'unpaid', 'overdue'].includes(rawStatus) ? rawStatus : 'unpaid';
+        const periodLabel = cleanStr(args.periodLabel, 80);
+        const cLabel = cls?.code || cleanStr(args.classCode, 16);
+        const sLabel = student?.name || cleanStr(args.studentName, 50);
+
+        return {
+          proposal: toCompactActionProposal(
+            'add_tuition',
+            {
+              classId: cls?.id || '',
+              classCode: cls?.code || cleanStr(args.classCode, 16),
+              className: cls?.name || '',
+              studentId: student?.id || '',
+              studentName: sLabel,
+              periodLabel,
+              amount,
+              dueDate: cleanStr(args.dueDate || '', 24),
+              status,
+              note: cleanStr(args.note || '', 300)
+            },
+            `Tuition "${periodLabel}" for ${sLabel} (${cLabel}): ${amount.toLocaleString('en-US')} [${status}]`
+          )
+        };
+      }
+    },
+    {
+      name: 'propose_update_tuition_status',
+      group: 'classes',
+      mutating: true,
+      statusVi: 'Dang chuan bi cap nhat trang thai hoc phi...',
+      statusEn: 'Preparing tuition status update...',
+      description: 'Propose marking an existing tuition record as paid, unpaid, or overdue. ALWAYS requires 1-click user confirmation even in Auto mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tuitionId: { type: 'string', description: 'Optional tuition record id' },
+          classCode: { type: 'string', description: 'Optional class code or name' },
+          studentName: { type: 'string', description: 'Student name if tuitionId omitted' },
+          periodLabel: { type: 'string', description: 'Optional billing period filter' },
+          status: { type: 'string', description: 'Target status: paid, unpaid, or overdue' }
+        },
+        required: ['status'],
+        additionalProperties: false
+      },
+      async execute(args = {}) {
+        const { classes, students, tuition } = classesStore.getAll();
+        const clsById = new Map(classes.map((c) => [c.id, c]));
+        const stuById = new Map(students.map((s) => [s.id, s]));
+        const tId = cleanStr(args.tuitionId || '', 40);
+        const cNeedle = cleanStr(args.classCode || '', 40).toLowerCase();
+        const sNeedle = cleanStr(args.studentName || '', 80).toLowerCase();
+        const pNeedle = cleanStr(args.periodLabel || '', 60).toLowerCase();
+        const nextStatus = cleanStr(args.status, 20).toLowerCase();
+        if (!['paid', 'unpaid', 'overdue'].includes(nextStatus)) {
+          return { ok: false, error: 'Invalid status. Use paid, unpaid, or overdue.' };
+        }
+
+        let item = tId ? tuition.find((t) => t.id === tId) : null;
+        if (!item && (sNeedle || cNeedle || pNeedle)) {
+          item = tuition.find((t) => {
+            const cls = clsById.get(t.classId);
+            const stu = stuById.get(t.studentId);
+            const sName = String(stu?.name || t.studentName || '').toLowerCase();
+            const cText = `${cls?.code || ''} ${cls?.name || ''}`.toLowerCase();
+            const pText = String(t.periodLabel || '').toLowerCase();
+            if (sNeedle && !sName.includes(sNeedle)) return false;
+            if (cNeedle && !cText.includes(cNeedle)) return false;
+            if (pNeedle && !pText.includes(pNeedle)) return false;
+            return true;
+          });
+        }
+
+        if (!item) {
+          return { ok: false, error: 'Matching tuition record not found. Call get_class_tuition first.' };
+        }
+
+        const cls = clsById.get(item.classId);
+        const stu = stuById.get(item.studentId);
+        const cCode = cls?.code || '';
+        const sName = stu?.name || item.studentName || '';
+        return {
+          proposal: toCompactActionProposal(
+            'update_tuition_status',
+            {
+              tuitionId: item.id,
+              classId: item.classId || '',
+              classCode: cCode,
+              studentName: sName,
+              periodLabel: item.periodLabel || '',
+              amount: Number(item.amount || 0),
+              currentStatus: item.status || 'unpaid',
+              nextStatus
+            },
+            `Update tuition "${item.periodLabel}" (${sName}) -> ${nextStatus}`
+          )
+        };
+      }
+    },
+    {
       name: 'list_recent_emails',
       group: 'mail',
       mutating: false,
@@ -1488,14 +1858,20 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
     }
 
     const isMailCtx = activeContext?.mode === 'mail';
-    const maxTools = isMailCtx ? 8 : 6;
+    const hasCreateVerb = /\b(tao|soan|viet|them|lap|len|create|make|build|draft|add|generate|new)\b/i.test(text);
+    const mentionsAttendanceHw =
+      /\b(diem danh|chuyen can|vang|tre|nghi hoc|btvn|bai tap ve nha|attendance|homework|on time|unsubmitted)\b/i.test(text);
+    const mentionsTuition =
+      /\b(hoc phi|dong tien|thu tien|chua dong|da dong|qua han|tuition|fee|overdue|unpaid|paid)\b/i.test(text);
+    const mentionsClass =
+      mentionsAttendanceHw ||
+      mentionsTuition ||
+      /\b(lop|hoc sinh|hoc vien|si so|diem|lich|hom nay|tuan|khai giang|class|student|score|schedule|today|brief)\b/i.test(text);
+    const maxTools = isMailCtx || mentionsClass ? 8 : 6;
     const picked = new Set();
     const add = (name) => {
       if (toolMap.has(name) && picked.size < maxTools) picked.add(name);
     };
-
-    const hasCreateVerb = /\b(tao|soan|viet|them|lap|len|create|make|build|draft|add|generate|new)\b/i.test(text);
-    const mentionsClass = /\b(lop|hoc sinh|hoc vien|si so|diem|lich|hom nay|tuan|khai giang|class|student|score|schedule|today|brief)\b/i.test(text);
     const mentionsTask = /\b(task|tasks|todo|to-do|due|week|deadline|tomorrow|calendar|event|viec|cong viec|nhiem vu|han|ngay mai|tuan nay|lich trinh|su kien)\b/i.test(text);
     const mentionsDeck = /\b(slide|deck|bai giang|giao an|trinh chieu|lesson)\b/i.test(text);
     const mentionsQuiz = /\b(quiz|trac nghiem|cau hoi|bai tap|kiem tra|de thi|question)\b/i.test(text);
@@ -1534,7 +1910,22 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       add('get_workspace_briefing');
       add('list_classes_and_students');
       if (/\b(diem|score|cham|ket qua)\b/i.test(text)) add('get_student_scores');
-      if (hasCreateVerb) {
+      if (mentionsAttendanceHw) {
+        add('get_class_attendance_homework');
+        if (hasCreateVerb || /\b(cap nhat|ghi|danh dau|cham|log|mark|record|update|diem danh)\b/i.test(text)) {
+          add('propose_log_attendance_homework');
+        }
+      }
+      if (mentionsTuition) {
+        add('get_class_tuition');
+        if (/\b(da dong|da thu|chua dong|qua han|mark|paid|unpaid|overdue|cap nhat|doi trang thai|update|thu tien|xac nhan)\b/i.test(text)) {
+          add('propose_update_tuition_status');
+        }
+        if (hasCreateVerb) {
+          add('propose_add_tuition');
+        }
+      }
+      if (hasCreateVerb && !mentionsAttendanceHw && !mentionsTuition) {
         if (/\b(diem|score)\b/i.test(text)) add('propose_add_score');
         else if (/\b(hoc sinh|hoc vien|student)\b/i.test(text) && !/\b(lop|class)\b/i.test(text)) add('propose_create_students');
         else add('propose_create_class');

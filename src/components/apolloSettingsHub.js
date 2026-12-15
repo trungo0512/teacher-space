@@ -128,6 +128,8 @@ export function createApolloSettingsHub({ onSettingsChanged, onRestoreSession } 
       search_workspace: lbl('Tìm tài liệu', 'Search materials'),
       list_classes_and_students: lbl('Xem lớp & học viên', 'Check classes & students'),
       get_student_scores: lbl('Xem bảng điểm', 'Check student scores'),
+      get_class_attendance_homework: lbl('Xem điểm danh & BTVN', 'Check attendance & homework'),
+      get_class_tuition: lbl('Xem tình hình học phí', 'Check class tuition'),
       read_deck_content: lbl('Đọc Slide Deck', 'Read Slide Deck'),
       read_note_content: lbl('Đọc Word Note', 'Read Word Note'),
       read_quiz_content: lbl('Đọc bộ câu hỏi Quiz', 'Read Quiz'),
@@ -139,6 +141,9 @@ export function createApolloSettingsHub({ onSettingsChanged, onRestoreSession } 
       propose_create_class: lbl('Tạo lớp học', 'Draft Class'),
       propose_create_students: lbl('Thêm học viên', 'Add Students'),
       propose_add_score: lbl('Nhập điểm', 'Record Score'),
+      propose_log_attendance_homework: lbl('Ghi điểm danh & BTVN', 'Log Attendance & Homework'),
+      propose_add_tuition: lbl('Tạo khoản học phí', 'Draft Tuition Record'),
+      propose_update_tuition_status: lbl('Cập nhật học phí', 'Update Tuition Status'),
       list_recent_emails: lbl('Xem danh sách Email', 'List Emails'),
       search_emails: lbl('Tìm kiếm Email', 'Search Emails'),
       read_email: lbl('Đọc Email', 'Read Email'),
@@ -978,7 +983,7 @@ export function createApolloSettingsHub({ onSettingsChanged, onRestoreSession } 
           </label>
           <label class="ash-field">
             <span>${lbl('Tên hiển thị khi gửi (tùy chọn)', 'Sender Display Name (optional)')}</span>
-            <input id="ash-mail-name" class="ash-input" value="${escapeHtml(mailDraft.displayName)}" placeholder="${escapeHtml(lbl('Ví dụ: Thầy Minh', 'Example: Teacher Alex'))}" />
+            <input id="ash-mail-name" class="ash-input" value="${escapeHtml(mailDraft.displayName)}" placeholder="${escapeHtml(lbl('Ví dụ: Thầy Trung IELTS', 'Example: Teacher Trung'))}" />
           </label>
         </div>
 
