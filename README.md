@@ -67,7 +67,7 @@ Teacher-Space isolates credentials, personal emails, and classroom records from 
 ### Option 1: One-Click Start (Zero Install, Prebuilt)
 
 1. Install **[Node.js LTS](https://nodejs.org/)** (v18 or newer, one-time install).
-2. Click **Code -> Download ZIP** (or `git clone https://github.com/trungo0512/teacher-space.git`), then extract anywhere on your computer.
+2. Click **[Download the latest Teacher Space ZIP](https://github.com/trungo0512/teacher-space/releases/latest/download/teacher-space.zip)**, then extract it anywhere on your computer.
 3. Double-click **`Start-Windows.bat`** (Windows) or **`Start-Mac.command`** (macOS), or run:
 
 ```bash
@@ -85,6 +85,7 @@ Requires **Node.js >= 18**. Running `npm install` enables the built-in IMAP/SMTP
 git clone https://github.com/trungo0512/teacher-space.git
 cd teacher-space
 npm install
+npm run build
 npm start
 ```
 

@@ -472,7 +472,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   const mTest = resolveBuiltInMeta('test-decks', 'Test Deck', 'Bài tập & Reading', 'target');
   const mDocs = resolveBuiltInMeta('course-books', 'Documents', 'PDF · Word · Presentation', 'doc');
   const mNotesBoards = resolveBuiltInMeta('notes-boards', 'Notes & Boards', 'A4 Word Editor · Infinite Canvas', 'pen');
-  const mTasks = resolveBuiltInMeta('tasks', 'Tasks & Planner', 'To-Do List · Priority · Recurring', 'check');
   const mQuizzes = resolveBuiltInMeta('quizzes', 'Quiz', 'MCQ · Matching · Writing', 'quiz');
   const mVisuals = resolveBuiltInMeta('visuals', 'Visual Studio', 'Social Posts · Carousel · PNGs', 'visual');
 
@@ -509,9 +508,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     {
       id: 'tasks',
       num: 'Tasks',
-      title: mTasks.title,
-      sub: mTasks.sub,
-      icon: mTasks.icon,
+      title: t('tasksFolderTitle'),
+      sub: t('tasksFolderSub'),
+      icon: 'check',
       isCustom: false,
       isToolFolder: true,
       pinnedSlot: 'whiteboard',
@@ -577,7 +576,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   }
 
   function loadPinnedIds() {
-    const validIds = new Set(FOLDERS.map((f) => f.id));
+    const validIds = new Set(FOLDERS.filter((f) => f.id !== 'tasks').map((f) => f.id));
     try {
       const raw = JSON.parse(localStorage.getItem(PINNED_STORAGE_KEY) || 'null');
       if (Array.isArray(raw)) {
@@ -641,10 +640,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       };
     }
     if (folder.id === 'tasks') {
-      const meta = getRootFolderMeta('tasks');
       return {
-        title: meta?.title || t('tasksFolderTitle'),
-        sub: meta && meta.sub !== '' ? meta.sub : t('tasksFolderSub'),
+        title: t('tasksFolderTitle'),
+        sub: t('tasksFolderSub'),
         unit: t('unitTasks')
       };
     }
@@ -678,7 +676,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     if (folder.id === 'test-decks') return 'target';
     if (folder.id === 'course-books') return 'doc';
     if (folder.id === 'notes-boards') return 'pen';
-    if (folder.id === 'tasks') return 'check';
     if (folder.id === 'quizzes') return 'quiz';
     if (folder.id === 'visuals') return 'visual';
     return 'folder';
@@ -915,7 +912,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     const activeFolderObj = FOLDERS.find((f) => f.id === openFolder) || null;
     const pinnedFolders = pinnedIds.map((id) => FOLDERS.find((f) => f.id === id)).filter(Boolean);
 
-    // Contextual folder management actions (Creation actions live in the Left Sidebar to preserve Notebook Tab space)
+    // Actions for the selected folder
     let actionsHtml = '';
     if (!q && activeFolderObj) {
       const disp = resolveToolFolderDisplay(activeFolderObj);
@@ -941,6 +938,10 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       } else if (activeFolderObj.id === 'course-books' || activeFolderObj.id === 'visuals') {
         actionsHtml = `
           <button type="button" class="ctrl-btn" data-rename-kind="folder" data-rename-folder="${escapeHtml(activeFolderObj.id)}" data-rename-title="${escapeHtml(disp.title)}" data-rename-sub="${escapeHtml(disp.sub)}" data-rename-icon="${escapeHtml(getFolderIconId(activeFolderObj))}">${escapeHtml(t('rename'))}</button>
+          ${activeFolderObj.id === 'course-books'
+            ? `<button type="button" class="ctrl-btn" id="doc-add-button" title="${escapeHtml(t('addDocumentTitle'))}" ${uploadingDocs ? 'disabled' : ''}>${escapeHtml(uploadStatusText || t('addDocument'))}</button>
+               <button type="button" class="ctrl-btn" data-open-local-doc title="${escapeHtml(t('openDocumentTitle'))}">${escapeHtml(t('openLocalFile'))}</button>`
+            : `<button type="button" class="ctrl-btn" data-create-visual title="${escapeHtml(t('newVisualTitle'))}">${escapeHtml(t('newVisual'))}</button>`}
         `;
       } else if (activeFolderObj.id === 'notes-boards') {
         actionsHtml = `
@@ -948,16 +949,12 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
           <button type="button" class="ctrl-btn" data-sidebar-create-board title="${escapeHtml(t('newBoardTitle'))}">${escapeHtml(t('newBoard'))}</button>
           <button type="button" class="ctrl-btn" data-rename-kind="folder" data-rename-folder="${escapeHtml(activeFolderObj.id)}" data-rename-title="${escapeHtml(disp.title)}" data-rename-sub="${escapeHtml(disp.sub)}" data-rename-icon="${escapeHtml(getFolderIconId(activeFolderObj))}">${escapeHtml(t('rename'))}</button>
         `;
-      } else if (activeFolderObj.id === 'tasks') {
-        actionsHtml = `
-          <button type="button" class="ctrl-btn" data-rename-kind="folder" data-rename-folder="${escapeHtml(activeFolderObj.id)}" data-rename-title="${escapeHtml(disp.title)}" data-rename-sub="${escapeHtml(disp.sub)}" data-rename-icon="${escapeHtml(getFolderIconId(activeFolderObj))}">${escapeHtml(t('rename'))}</button>
-        `;
       } else if (activeSub) {
         actionsHtml = `
           <button type="button" class="ctrl-btn" data-rename-kind="subfolder" data-rename-parent="${escapeHtml(activeFolderObj.id)}" data-rename-subfolder="${escapeHtml(activeSub.id)}" data-rename-title="${escapeHtml(activeSub.title)}" data-rename-sub="${escapeHtml(activeSub.sub || '')}" data-rename-code="${escapeHtml(activeSub.code || '')}">${escapeHtml(t('rename'))}</button>
           <button type="button" class="ctrl-btn ctrl-btn-danger" data-delete-folder="${escapeHtml(activeSub.id)}" data-delete-parent="${escapeHtml(activeFolderObj.id)}" data-delete-title="${escapeHtml(activeSub.title)}">${escapeHtml(t('deleteFolder'))}</button>
         `;
-      } else {
+      } else if (activeFolderObj.id !== 'tasks') {
         actionsHtml = `
           <button type="button" class="ctrl-btn" data-rename-kind="folder" data-rename-folder="${escapeHtml(activeFolderObj.id)}" data-rename-title="${escapeHtml(disp.title)}" data-rename-sub="${escapeHtml(disp.sub)}" data-rename-icon="${escapeHtml(getFolderIconId(activeFolderObj))}">${escapeHtml(t('rename'))}</button>
           ${
@@ -1144,7 +1141,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
             isInlineCalendar
               ? `<div class="dash-inline-cal-wrap"><div id="dash-inline-calendar-mount"></div></div>`
               : isTasksFolder
-                ? renderTasksPlannerBody(actionsHtml.trim() ? `<div class="dash-nb-actions">${actionsHtml}</div>` : '')
+                ? renderTasksPlannerBody()
                 : gridOut.html
           }
         </div>
@@ -1235,7 +1232,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     `;
   }
 
-  function renderTasksPlannerBody(actionsBlockHtml = '') {
+  function renderTasksPlannerBody() {
     const lang = getLang();
     const allTodos = loadTodos(lang);
     const projects = loadProjects();
@@ -1304,7 +1301,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
               )
               .join('')}
           </div>
-          ${actionsBlockHtml || `<div class="dk-tasks-hint">${escapeHtml(t('tasksFolderSub'))}</div>`}
+          <div class="dk-tasks-hint">${escapeHtml(t('tasksFolderSub'))}</div>
         </div>
 
         <div class="dk-tasks-projects-band dash-sub-pills-band">
@@ -1544,6 +1541,10 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     const calBtn = rootEl.querySelector('[data-nav-calendar]');
     if (calBtn) {
       calBtn.classList.toggle('is-active', openFolder === 'calendar' && !searchQuery.trim());
+    }
+    const tasksBtn = rootEl.querySelector('[data-nav-tasks]');
+    if (tasksBtn) {
+      tasksBtn.classList.toggle('is-active', openFolder === 'tasks' && !searchQuery.trim());
     }
     const mailBtn = rootEl.querySelector('[data-nav-mail]');
     if (mailBtn) {
@@ -2378,6 +2379,20 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     } catch {}
 
     widgetsCtrl.bind(wsEl);
+
+    wsEl.querySelector('#doc-add-button')?.addEventListener('click', () => {
+      rootEl.querySelector('#ebook-add-input')?.click();
+    });
+    wsEl.querySelector('[data-open-local-doc]')?.addEventListener('click', () => {
+      rootEl.querySelector('#local-pdf-input')?.click();
+    });
+    wsEl.querySelector('[data-create-visual]')?.addEventListener('click', () => {
+      createVisualOpen = true;
+      createVisualError = '';
+      createVisualBusy = false;
+      renderModalsOnly();
+      rootEl.querySelector('#cf-visual-title-input')?.focus();
+    });
 
     const calMount = wsEl.querySelector('#dash-inline-calendar-mount');
     if (calMount) {
@@ -3398,6 +3413,11 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
               <span class="dash-nav-ico">${DASH_SVG.calendar}</span>
               <span>${escapeHtml(t('calNavTitle'))}</span>
             </button>
+            <button type="button" class="dash-nav-btn ${openFolder === 'tasks' && !searchQuery.trim() ? 'is-active' : ''}" data-nav-tasks>
+              <span class="dash-nav-ico">${FOLDER_ICON_BY_ID.check}</span>
+              <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t('tasksFolderTitle'))}</span>
+              <span class="dash-tree-count" data-tree-count="tasks">${loadTodos(getLang()).filter((it) => !it.done).length}</span>
+            </button>
             <button type="button" class="dash-nav-btn ${openFolder === 'mail' && !searchQuery.trim() ? 'is-active' : ''}" data-nav-mail>
               <span class="dash-nav-ico">${DASH_SVG.mail}</span>
               <span>Mail</span>
@@ -3411,11 +3431,10 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
               <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(resolveToolFolderDisplay(getQuizzesFolder()).title)}</span>
               <span class="dash-tree-count">${getFolderTotalItemsCount(getQuizzesFolder())}</span>
             </button>
-            <label class="dash-nav-btn" title="${escapeHtml(t('openDocumentTitle'))}">
+            <button type="button" class="dash-nav-btn" data-sidebar-open-local-doc title="${escapeHtml(t('openDocumentTitle'))}">
               <span class="dash-nav-ico">${DASH_SVG.fileOpen}</span>
               <span>${escapeHtml(t('openDocument').replace(/^\+\s*/, ''))}</span>
-              <input type="file" id="local-pdf-input" accept=".pdf,.docx,.doc,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
-            </label>
+            </button>
           </nav>
 
           <div class="dash-sidebar-creates" aria-label="Quick Create">
@@ -3427,15 +3446,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
               <span class="dash-create-ico">${DASH_SVG.plus}</span>
               <span>${escapeHtml(t('newQuiz').replace(/^\+\s*/, ''))}</span>
             </button>
-            <button type="button" class="dash-create-btn" data-sidebar-create-visual title="${escapeHtml(t('newVisualTitle'))}">
-              <span class="dash-create-ico">${DASH_SVG.plus}</span>
-              <span>${escapeHtml(t('newVisual').replace(/^\+\s*/, ''))}</span>
-            </button>
-            <label class="dash-create-btn pdf-upload-btn ${uploadingDocs ? 'is-busy' : ''}" id="doc-add-label" title="${escapeHtml(t('addDocumentTitle'))}">
-              <span class="dash-create-ico">${DASH_SVG.plus}</span>
-              <span id="doc-add-label-text">${escapeHtml(uploadStatusText || t('addDocument').replace(/^\+\s*/, ''))}</span>
-              <input type="file" id="ebook-add-input" accept=".pdf,.docx,.doc,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" multiple hidden ${uploadingDocs ? 'disabled' : ''}>
-            </label>
           </div>
 
           <div class="dash-tree-head">
@@ -3446,7 +3456,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
           </div>
 
           <div class="dash-tree" role="tree" aria-label="${escapeHtml(t('dashLibraryHead'))}">
-            ${FOLDERS.filter((f) => f.id !== 'quizzes').map(renderSidebarFolderGroup).join('')}
+            ${FOLDERS.filter((f) => f.id !== 'quizzes' && f.id !== 'tasks').map(renderSidebarFolderGroup).join('')}
           </div>
 
           <div class="dash-sidebar-foot">
@@ -3473,6 +3483,8 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         </div>
       </div>
       <div id="dash-modals-slot"></div>
+      <input type="file" id="local-pdf-input" accept=".pdf,.docx,.doc,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
+      <input type="file" id="ebook-add-input" accept=".pdf,.docx,.doc,.pptx,.ppt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" multiple hidden>
     `;
 
     rootEl.querySelector('[data-action="toggle-alerts"]')?.addEventListener('click', async () => {
@@ -3539,6 +3551,12 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       jumpToFolder('calendar');
     });
 
+    rootEl.querySelector('[data-nav-tasks]')?.addEventListener('click', () => {
+      mobileSidebarOpen = false;
+      rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
+      jumpToFolder('tasks');
+    });
+
     rootEl.querySelector('[data-nav-mail]')?.addEventListener('click', () => {
       mobileSidebarOpen = false;
       rootEl.querySelector('.dash-shell')?.classList.remove('is-sidebar-open');
@@ -3557,8 +3575,13 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       jumpToFolder('quizzes');
     });
 
-    rootEl.querySelector('#local-pdf-input')?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
+    const localDocInput = rootEl.querySelector('#local-pdf-input');
+    rootEl.querySelector('[data-sidebar-open-local-doc]')?.addEventListener('click', () => {
+      localDocInput?.click();
+    });
+    localDocInput?.addEventListener('change', (e) => {
+      const file = e.currentTarget.files?.[0];
+      e.currentTarget.value = '';
       if (file) onOpenLocalPdf?.(file);
     });
 
@@ -3594,14 +3617,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       rootEl.querySelector('#cf-quiz-title-input')?.focus();
     });
 
-    rootEl.querySelector('[data-sidebar-create-visual]')?.addEventListener('click', () => {
-      createVisualOpen = true;
-      createVisualError = '';
-      createVisualBusy = false;
-      renderModalsOnly();
-      rootEl.querySelector('#cf-visual-title-input')?.focus();
-    });
-
     rootEl.querySelector('[data-sidebar-create-board]')?.addEventListener('click', () => {
       createBoardOpen = true;
       createBoardError = '';
@@ -3622,8 +3637,11 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
           const isOffice = /\.(docx|doc|pptx|ppt)$/i.test(file.name);
           const progressSuffix = files.length > 1 ? ` (${i + 1}/${files.length})` : '';
           uploadStatusText = `${isOffice ? t('converting') : t('uploading')}${progressSuffix}...`;
-          const labelText = rootEl.querySelector('#doc-add-label-text');
-          if (labelText) labelText.textContent = uploadStatusText;
+          const addButton = rootEl.querySelector('#doc-add-button');
+          if (addButton) {
+            addButton.disabled = true;
+            addButton.textContent = uploadStatusText;
+          }
           const resp = await fetch('/@api/documents/add', {
             method: 'POST',
             headers: {
@@ -3643,10 +3661,10 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       } catch {
         window.alert(t('serverError'));
       } finally {
-        uploadingDocs = false;
-        uploadStatusText = '';
         inputEl.value = '';
         const freshBooks = await fetchAllCourseBooks();
+        uploadingDocs = false;
+        uploadStatusText = '';
         if (!unmounted) {
           const docsFolder = FOLDERS.find((f) => f.id === 'course-books');
           if (docsFolder) {
@@ -3656,8 +3674,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
             }
           }
           syncSidebarCounts();
-          const labelText = rootEl.querySelector('#doc-add-label-text');
-          if (labelText) labelText.textContent = t('addDocument').replace(/^\+\s*/, '');
           renderWorkspace();
         }
       }

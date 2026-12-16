@@ -306,6 +306,7 @@ export function NoteEditorApp({
   const [gridOn, setGridOn] = useState(() => applyGrid(getSavedGrid(true)));
   const [presentZoom, setPresentZoom] = useState(1.0);
   const [presentFitScale, setPresentFitScale] = useState(0.75);
+  const [presentSheetH, setPresentSheetH] = useState(A4_BASE_H);
   const [gridViewOpen, setGridViewOpen] = useState(false);
   const [hoverTableCell, setHoverTableCell] = useState({ r: 0, c: 0 });
   const [overflowMap, setOverflowMap] = useState({});
@@ -1056,6 +1057,28 @@ export function NoteEditorApp({
     return () => window.removeEventListener('resize', recomputePresentScale);
   }, [recomputePresentScale, mode]);
 
+  const pageHtmlList = useMemo(() => pages.map((p) => renderNotePageHtml(p.content, extensions)), [pages, extensions]);
+
+  useEffect(() => {
+    if (mode !== 'present') return undefined;
+    const measure = () => {
+      const el = presentSheetRef.current;
+      if (!el) return;
+      const nextH = Math.max(A4_BASE_H, Math.ceil(el.scrollHeight || A4_BASE_H));
+      setPresentSheetH((prev) => (prev === nextH ? prev : nextH));
+    };
+    const rafId = requestAnimationFrame(measure);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined' && presentSheetRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(presentSheetRef.current);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [mode, activePageIdx, pageHtmlList, docFont, lineSpacing]);
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
@@ -1140,8 +1163,6 @@ export function NoteEditorApp({
     [pages]
   );
   pageSummariesRef.current = pageSummaries;
-
-  const pageHtmlList = useMemo(() => pages.map((p) => renderNotePageHtml(p.content, extensions)), [pages, extensions]);
 
   useEffect(() => () => marginCleanupRef.current?.(), []);
 
@@ -1592,7 +1613,7 @@ export function NoteEditorApp({
 
   const presentScale = presentFitScale * presentZoom;
   const presentWrapW = Math.max(100, Math.floor(A4_BASE_W * presentScale));
-  const presentWrapH = Math.max(140, Math.floor(A4_BASE_H * presentScale));
+  const presentWrapH = Math.max(140, Math.floor(Math.max(A4_BASE_H, presentSheetH) * presentScale));
 
   return (
     <div

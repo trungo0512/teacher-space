@@ -1,12 +1,17 @@
 /* Postinstall terminal guide for optional add-ons */
+import { existsSync, readFileSync } from 'node:fs';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const hasBuild = existsSync(new URL('../dist/index.html', import.meta.url));
+
 const lines = [
   '',
   '====================================================================',
-  '  Teacher Space v2.0.0 - Installed!',
+  `  Teacher Space v${version} - Installed!`,
   '====================================================================',
   '',
   'Start the workspace:',
-  '  npm start   (or double-click Start-Windows.bat / Start-Mac.command)',
+  hasBuild ? '  npm start' : '  npm run build && npm start',
   '  Open http://localhost:5288/',
   '',
   'Optional Add-ons (Ask the user before installing):',
