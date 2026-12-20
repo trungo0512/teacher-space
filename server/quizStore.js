@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveSafeChildPath } from './securityGuard.js';
+import { syncQuizBlankSlots, MAX_ACTIVE_BLANKS } from '../src/lib/quizBlankSlots.js';
 
 export const QUIZ_QUESTION_TYPES = [
   'mcq_single',
@@ -240,11 +241,13 @@ function normalizeAcceptedList(rawAccepted) {
     .slice(0, 20);
 }
 
-function normalizeFillBlanks(rawBlanks) {
+function normalizeFillBlanks(rawBlanks, markerDriven) {
   const list = Array.isArray(rawBlanks) && rawBlanks.length > 0
     ? rawBlanks
-    : [{ id: 'b1', label: '1', acceptedAnswers: [], caseSensitive: false, explanation: '' }];
-  return list.slice(0, 15).map((b, idx) => ({
+    : markerDriven ? [] : [{ id: 'b1', label: '1', acceptedAnswers: [], caseSensitive: false, explanation: '' }];
+  // Numbered quizzes may also have answered slots parked for recovery. Only
+  // the active marker count is limited to 15; do not clip parked answers.
+  return (markerDriven ? list : list.slice(0, MAX_ACTIVE_BLANKS)).map((b, idx) => ({
     id: cleanStr(b?.id, 48) || `b${idx + 1}`,
     label: cleanStr(b?.label, 12) || String(idx + 1),
     acceptedAnswers: normalizeAcceptedList(b?.acceptedAnswers),
@@ -304,7 +307,12 @@ export function normalizeQuestion(raw, idx = 0) {
   } else if (type === 'matching') {
     base.matching = normalizeMatching(q.matching);
   } else if (type === 'fill_blank') {
-    base.blanks = normalizeFillBlanks(q.blanks);
+    const markerDriven = q.blankMarkerMode === true || /\[\d+\]|_{3,}/.test(questionText);
+    base.blanks = normalizeFillBlanks(q.blanks, markerDriven);
+    if (markerDriven) {
+      base.blankMarkerMode = true;
+      syncQuizBlankSlots(base);
+    }
   } else if (type === 'short_answer') {
     base.shortAnswer = normalizeShortAnswer(q.shortAnswer);
   } else if (type === 'free_text') {

@@ -1587,7 +1587,12 @@ export function mountWhiteboardPresenter(
     else statusEl.textContent = t('saved');
   }
 
-  async function persistBoard(force = false) {
+  let saveQueue=Promise.resolve(true);
+  function persistBoard(force=false){
+    saveQueue=saveQueue.then(()=>writeBoard(force),()=>writeBoard(force));
+    return saveQueue;
+  }
+  async function writeBoard(force = false) {
     if (disposed && !force) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -1597,7 +1602,7 @@ export function mountWhiteboardPresenter(
     const appState = excalidrawApi ? excalidrawApi.getAppState() : latestAppState;
     const files = excalidrawApi ? excalidrawApi.getFiles() : latestFiles;
     const fp = computeSceneFingerprint(elements, files);
-    if (!force && fp === lastSavedFingerprint && saveStatus === 'saved') return;
+    if (!force && fp === lastSavedFingerprint) {setStatus('saved');return true;}
 
     setStatus('saving');
     try {
@@ -1615,12 +1620,14 @@ export function mountWhiteboardPresenter(
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data.ok) {
         if (!disposed) setStatus('error');
-        return;
+        return false;
       }
       lastSavedFingerprint = fp;
       if (!disposed) setStatus('saved');
+      return true;
     } catch {
       if (!disposed) setStatus('error');
+      return false;
     }
   }
 
@@ -1705,10 +1712,15 @@ export function mountWhiteboardPresenter(
     }
   }
 
+  async function flushForSwitch() {
+    if(!excalidrawApi && saveStatus==='saved') return true;
+    do {
+      if(!(await persistBoard(false))) return false;
+    } while (!disposed && excalidrawApi && lastSavedFingerprint!==computeSceneFingerprint(excalidrawApi.getSceneElements(),excalidrawApi.getFiles()));
+    return !disposed;
+  }
   async function triggerClose() {
-    if (saveStatus === 'dirty') {
-      await persistBoard(true);
-    }
+    if(!(await flushForSwitch()))return;
     if (isOverlay) {
       onCloseOverlay?.();
     } else {
@@ -2094,6 +2106,7 @@ export function mountWhiteboardPresenter(
     excalidrawApi = null;
   };
 
+  cleanup.flushForSwitch=flushForSwitch;
   cleanup.syncExternalTheme = (nextTheme) => {
     if (disposed) return;
     activeTheme = applyTheme(nextTheme);

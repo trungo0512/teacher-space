@@ -2,6 +2,7 @@ import { installSameOriginApiGuard } from './lib/apiClient.js';
 installSameOriginApiGuard();
 
 import './styles/themes.css';
+import './styles/dkDropdown.css';
 import './styles/engine.css';
 import './styles/quiz.css';
 import './styles/visual-fonts.css';
@@ -11,8 +12,7 @@ import { getDeckBySlug, hydrateDecksFromServer } from './lib/decks.js';
 import { getCourseBookById, fetchCourseBookById } from './lib/books.js';
 import { mountLauncher } from './components/launcher.js';
 import { mountPresenter } from './components/presenter.js';
-import { mountPdfPresenter } from './components/pdfPresenter.js';
-import { mountDocPresenter } from './components/docPresenter.js';
+import { mountDocumentSession } from './components/documentSession.js';
 import { closeWhiteboardOverlay } from './components/whiteboardOverlay.js';
 import { createApolloCopilot } from './components/apolloCopilot.js';
 import { mountStudyCalendar } from './components/calendar/studyCalendar.js';
@@ -130,9 +130,9 @@ async function openLocalDocFile(file) {
 
   if (ext === 'pdf') {
     const blobUrl = URL.createObjectURL(file);
-    cleanupCurrent = mountPdfPresenter(
+    cleanupCurrent = mountDocumentSession(
       appRoot,
-      { id: 'local', title, format: 'pdf', url: blobUrl, isLocalFile: true },
+      { id: 'local', title, file, format: 'pdf', url: blobUrl, isLocalFile: true },
       { onBackToLauncher: () => navigateBackToLibrary('documents') }
     );
     return;
@@ -164,9 +164,9 @@ async function openLocalDocFile(file) {
       const pdfBlob = await resp.blob();
       if (mountedKey !== openToken) return;
       const blobUrl = URL.createObjectURL(pdfBlob);
-      cleanupCurrent = mountPdfPresenter(
+      cleanupCurrent = mountDocumentSession(
         appRoot,
-        { id: `local-${ext}`, title, format: 'pdf', sourceFormat: ext, url: blobUrl, isLocalFile: true },
+        { id: `local-${ext}`, title, file, format: 'pdf', sourceFormat: ext, url: blobUrl, isLocalFile: true },
         { onBackToLauncher: () => navigateBackToLibrary('documents') }
       );
       return;
@@ -182,7 +182,7 @@ async function openLocalDocFile(file) {
   }
 
   // Seamless fallback to single-page lazy JS viewer if machine has no MS Office / LibreOffice
-  cleanupCurrent = mountDocPresenter(
+  cleanupCurrent = mountDocumentSession(
     appRoot,
     { id: `local-${ext}`, title, format: ext, file, isLocalFile: true },
     { onBackToLauncher: () => navigateBackToLibrary('documents') }
@@ -300,11 +300,11 @@ function route() {
     apolloCopilot.setVisible(false);
     const mountFoundBook = (resolvedBook) => {
       if (resolvedBook.format === 'docx' || resolvedBook.format === 'pptx') {
-        cleanupCurrent = mountDocPresenter(appRoot, resolvedBook, {
+        cleanupCurrent = mountDocumentSession(appRoot, resolvedBook, {
           onBackToLauncher: () => navigateBackToLibrary('documents')
         });
       } else {
-        cleanupCurrent = mountPdfPresenter(appRoot, resolvedBook, {
+        cleanupCurrent = mountDocumentSession(appRoot, resolvedBook, {
           onBackToLauncher: () => navigateBackToLibrary('documents')
         });
       }

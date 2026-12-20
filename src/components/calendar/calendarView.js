@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../../lib/settingsIcon.js';
 import { escapeHtml } from '../../lib/markdown.js';
 import { getLang, t } from '../../lib/i18n.js';
 import {
@@ -46,6 +47,52 @@ import {
 } from '../../lib/gcalClient.js';
 import { bindDkDropdowns, closeDkDropdownsOutside, renderDkDropdown } from '../dkDropdown.js';
 import './studyCalendar.css';
+
+function hexToHsv(hex) {
+  const clean = String(hex || '#2563EB').trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return { h: 220, s: 80, v: 90 };
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  const s = max === 0 ? 0 : (d / max) * 100;
+  const v = max * 100;
+  return { h, s, v };
+}
+
+function hsvToHex(h, s, v) {
+  const hh = ((h % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, s)) / 100;
+  const vv = Math.max(0, Math.min(100, v)) / 100;
+  const c = vv * ss;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = vv - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hh < 60) [r, g, b] = [c, x, 0];
+  else if (hh < 120) [r, g, b] = [x, c, 0];
+  else if (hh < 180) [r, g, b] = [0, c, x];
+  else if (hh < 240) [r, g, b] = [0, x, c];
+  else if (hh < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (n) => Math.round((n + m) * 255).toString(16).padStart(2, '0').toUpperCase();
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function parseTagHex(input) {
+  const clean = String(input ?? '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(clean)) return '#' + [...clean.toUpperCase()].map((c) => c + c).join('');
+  return /^[0-9a-f]{6}$/i.test(clean) ? '#' + clean.toUpperCase() : null;
+}
 
 const MONTH_NAMES_EN = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -103,8 +150,7 @@ const EDIT_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.7 12.5 2.5 13.5l1-3.2 7.8-7.6Z"/></svg>';
 const SYNC_SVG =
   '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 4.8A5.4 5.4 0 0 0 3.6 4.4M2.8 11.2A5.4 5.4 0 0 0 12.4 11.6"/><path d="M13.4 2.2v2.8h-2.8M2.6 13.8V11h2.8"/></svg>';
-const GEAR_SVG =
-  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 2.2v1.3M8 12.5v1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M2.2 8h1.3M12.5 8h1.3M3.9 12.1l.9-.9M11.2 4.8l.9-.9"/></svg>';
+const GEAR_SVG = settingsGearSvg(12);
 
 function generateClassShortCode() {
   const letters = 'abcdefghijklmnopqrstuvwxyz';
@@ -791,6 +837,9 @@ export function mountCalendarView(
 
   function renderTagEditorHtml(tagEditor, canDelete) {
     if (!tagEditor || !tagEditor.open) return '';
+    const custom = tagEditor.targetKind === 'event';
+    const hex = parseTagHex(tagEditor.color) || '#3B82F6';
+    const vi = getLang() === 'vi';
     return `
       <div class="cal-tag-editor">
         <div class="cal-tag-editor-row">
@@ -803,14 +852,32 @@ export function mountCalendarView(
             maxlength="40"
             autocomplete="off"
           >
-          <input
-            type="color"
-            id="cal-tag-color-input"
-            class="cal-color-native"
-            value="${escapeHtml(tagEditor.color || '#3B82F6')}"
-            aria-label="${escapeHtml(t('calTagColor'))}"
-          >
+          ${custom ? `
+            <button type="button" id="cal-tag-color-trigger" class="cal-tag-color-trigger"
+              aria-label="${escapeHtml(t('calTagColor'))}" aria-controls="cal-tag-color-panel" aria-expanded="false"
+              title="${escapeHtml(t('calTagColor'))}">
+              <span class="cal-tag-color-preview" aria-hidden="true" style="--tag-preview:${hex}"></span>
+            </button>
+          ` : `
+            <input type="color" id="cal-tag-color-input" class="cal-color-native" value="${hex}"
+              aria-label="${escapeHtml(t('calTagColor'))}">
+          `}
         </div>
+        ${custom ? `
+          <div id="cal-tag-color-panel" class="cal-tag-color-panel" role="group" aria-label="${escapeHtml(t('calTagColor'))}" hidden>
+            <label><span>HEX</span>
+              <input type="text" id="cal-tag-color-input" class="cal-text-input cal-tag-hex-input"
+                value="${escapeHtml(tagEditor.colorInput ?? hex)}" placeholder="#3B82F6" autocomplete="off"
+                spellcheck="false" autocapitalize="off" maxlength="16" aria-describedby="cal-tag-hex-error">
+            </label>
+            <div id="cal-tag-hex-error" class="cal-tag-hex-error" aria-live="polite" hidden>
+              ${vi ? 'Nhập mã HEX, ví dụ #3B82F6.' : 'Enter a HEX code, e.g. #3B82F6.'}
+            </div>
+            <label><span>${vi ? 'Tông màu' : 'Hue'}</span><input type="range" data-tag-hsv="h" min="0" max="360" value="0"></label>
+            <label><span>${vi ? 'Độ bão hòa' : 'Saturation'}</span><input type="range" data-tag-hsv="s" min="0" max="100" value="0"></label>
+            <label><span>${vi ? 'Độ sáng' : 'Brightness'}</span><input type="range" data-tag-hsv="v" min="0" max="100" value="0"></label>
+          </div>
+        ` : ''}
         <div class="cal-tag-editor-foot">
           <div class="cal-color-swatches">
             ${CALENDAR_COLOR_PRESETS.map(
@@ -1716,24 +1783,101 @@ export function mountCalendarView(
     modalRootEl.querySelector('#cal-tag-name-input')?.addEventListener('input', (e) => {
       if (modalState.tagEditor) modalState.tagEditor.label = e.target.value;
     });
-    modalRootEl.querySelector('#cal-tag-color-input')?.addEventListener('input', (e) => {
-      if (modalState.tagEditor) {
-        modalState.tagEditor.color = String(e.target.value || '#3B82F6').toUpperCase();
-        modalRootEl.querySelectorAll('[data-cal-tag-swatch]').forEach((sw) => {
-          sw.classList.toggle('is-active', sw.dataset.calTagSwatch === modalState.tagEditor.color);
-        });
+    const colorInput = modalRootEl.querySelector('#cal-tag-color-input');
+    const colorTrigger = modalRootEl.querySelector('#cal-tag-color-trigger');
+    const colorPanel = modalRootEl.querySelector('#cal-tag-color-panel');
+    const colorSliders = [...modalRootEl.querySelectorAll('[data-tag-hsv]')];
+    const hexError = modalRootEl.querySelector('#cal-tag-hex-error');
+    let hsv = hexToHsv(modalState.tagEditor?.color || '#3B82F6');
+
+    function showHexError(invalid) {
+      if (!hexError) return;
+      hexError.hidden = !invalid;
+      if (invalid) colorInput.setAttribute('aria-invalid', 'true');
+      else colorInput.removeAttribute('aria-invalid');
+    }
+
+    function refreshPicker(hex, syncSliders = true) {
+      colorTrigger?.querySelector('.cal-tag-color-preview')?.style.setProperty('--tag-preview', hex);
+      colorPanel?.style.setProperty('--tag-hue', String(Math.round(hsv.h)));
+      colorPanel?.style.setProperty('--tag-brightness', hsvToHex(hsv.h, hsv.s, 100));
+      if (syncSliders) colorSliders.forEach((slider) => {
+        slider.value = String(Math.round(hsv[slider.dataset.tagHsv]));
+      });
+      modalRootEl.querySelectorAll('[data-cal-tag-swatch]').forEach((sw) => {
+        const active = sw.dataset.calTagSwatch === hex;
+        sw.classList.toggle('is-active', active);
+        sw.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function useColor(hex, fromSlider = false) {
+      const te = modalState.tagEditor;
+      if (!te) return;
+      te.color = hex;
+      if (!fromSlider) hsv = hexToHsv(hex);
+      refreshPicker(hex, !fromSlider);
+    }
+
+    function setColorPanel(open) {
+      if (!colorPanel) return;
+      colorPanel.hidden = !open;
+      colorTrigger.setAttribute('aria-expanded', String(open));
+      (open ? colorInput : colorTrigger)?.focus();
+    }
+
+    colorTrigger?.addEventListener('click', () => setColorPanel(colorPanel.hidden));
+    colorPanel?.closest('.cal-tag-editor')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !colorPanel.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        setColorPanel(false);
       }
     });
+    if (modalState.tagEditor) refreshPicker(parseTagHex(modalState.tagEditor.color) || '#3B82F6');
+
+    colorInput?.addEventListener('input', () => {
+      const te = modalState.tagEditor;
+      if (!te) return;
+      if (colorPanel) te.colorInput = colorInput.value;
+      const hex = parseTagHex(colorInput.value);
+      if (hex) {
+        showHexError(false);
+        useColor(hex);
+      }
+    });
+    colorInput?.addEventListener('blur', () => {
+      if (!colorPanel) return;
+      const hex = parseTagHex(colorInput.value);
+      showHexError(!hex);
+      if (hex && modalState.tagEditor) {
+        colorInput.value = hex;
+        modalState.tagEditor.colorInput = hex;
+      }
+    });
+    colorInput?.addEventListener('keydown', (e) => {
+      if (colorPanel && e.key === 'Enter') {
+        e.preventDefault();
+        if (parseTagHex(colorInput.value)) setColorPanel(false);
+        else showHexError(true);
+      }
+    });
+    colorSliders.forEach((slider) => slider.addEventListener('input', () => {
+      if (!modalState.tagEditor) return;
+      hsv[slider.dataset.tagHsv] = Number(slider.value);
+      const hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+      useColor(hex, true);
+      modalState.tagEditor.colorInput = colorInput.value = hex;
+      showHexError(false);
+    }));
     modalRootEl.querySelectorAll('[data-cal-tag-swatch]').forEach((sw) => {
       sw.addEventListener('click', () => {
         if (!modalState.tagEditor) return;
         const hex = sw.dataset.calTagSwatch || '#3B82F6';
-        modalState.tagEditor.color = hex;
-        const nativeColor = modalRootEl.querySelector('#cal-tag-color-input');
-        if (nativeColor) nativeColor.value = hex;
-        modalRootEl.querySelectorAll('[data-cal-tag-swatch]').forEach((b) => {
-          b.classList.toggle('is-active', b.dataset.calTagSwatch === hex);
-        });
+        useColor(hex);
+        if (colorInput) colorInput.value = hex;
+        if (colorPanel) modalState.tagEditor.colorInput = hex;
+        showHexError(false);
       });
     });
     modalRootEl.querySelector('[data-cal-tag-cancel]')?.addEventListener('click', () => {
@@ -1743,6 +1887,11 @@ export function mountCalendarView(
     modalRootEl.querySelector('[data-cal-tag-save]')?.addEventListener('click', () => {
       const te = modalState.tagEditor;
       if (!te) return;
+      if (colorPanel && !parseTagHex(colorInput.value)) {
+        showHexError(true);
+        setColorPanel(true);
+        return;
+      }
       const cleanLabel = String(te.label || '').trim();
       if (!cleanLabel) {
         modalRootEl.querySelector('#cal-tag-name-input')?.focus();

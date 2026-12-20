@@ -19,7 +19,7 @@ function parseHashPage() {
   return Number.isNaN(num) || num < 1 ? 1 : num;
 }
 
-export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
+export function mountPdfPresenter(rootEl, book, { onBackToLauncher, session, entry }) {
   document.body.className = 'paper-grid mode-presenter mode-pdf';
   document.title = `${book.title} - Teacher Space`;
 
@@ -27,9 +27,12 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   let gridOn = applyGrid(getSavedGrid(true));
   let pdfDoc = null;
   let totalPages = 1;
-  let currentPage = parseHashPage();
-  let zoom = 1.0; // 1.0 = Fit Height
-  let spreadMode = false; // false = 1P, true = 2P
+  const view = entry?.state || {};
+  const ink = entry?.ink || SESSION_PDF_ANNOTATIONS;
+  let currentPage = view.page || parseHashPage();
+  let restoreScroll = true;
+  let zoom = view.zoom || 1.0; // 1.0 = Fit Height
+  let spreadMode = view.spread || false; // false = 1P, true = 2P
   let gridViewOpen = false;
   let gridBuilt = false;
   let thumbObserver = null;
@@ -271,7 +274,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   }
 
   function syncUrlHash(page, replace = false) {
-    if (book.isLocalFile) return;
+    if (book.isLocalFile || (entry && !entry.initial)) return;
     const targetHash = `#${page}`;
     if (window.location.hash === targetHash) return;
     const url = `?book=${encodeURIComponent(book.id)}${targetHash}`;
@@ -362,6 +365,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
       if (seq !== renderSeq || isDestroyed) return;
       canvasHost.innerHTML = '';
       canvases.forEach((c) => canvasHost.appendChild(c));
+      if(restoreScroll){restoreScroll=false;scrollArea.scrollTo(view.x||0,view.y||0);}
       teacherTools?.redraw();
     } catch (err) {
       if (err?.name === 'RenderingCancelledException') return;
@@ -370,22 +374,22 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   }
 
   function getPageStoreKey() {
-    return `${book.id}:${spreadMode ? '2p' : '1p'}:${currentPage}`;
+    return `${entry?.key || book.id}:${spreadMode ? '2p' : '1p'}:${currentPage}`;
   }
 
   function saveCurrentPageAnnotations() {
     if (!teacherTools) return;
     const list = teacherTools.getAnnotations();
     if (list.length > 0) {
-      SESSION_PDF_ANNOTATIONS.set(getPageStoreKey(), list);
+      ink.set(getPageStoreKey(), list);
     } else {
-      SESSION_PDF_ANNOTATIONS.delete(getPageStoreKey());
+      ink.delete(getPageStoreKey());
     }
   }
 
   function restoreCurrentPageAnnotations() {
     if (!teacherTools) return;
-    const saved = SESSION_PDF_ANNOTATIONS.get(getPageStoreKey()) || [];
+    const saved = ink.get(getPageStoreKey()) || [];
     teacherTools.setAnnotations(saved);
   }
 
@@ -921,7 +925,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   }
 
   function handleHashChange() {
-    if (book.isLocalFile) return;
+    if (book.isLocalFile || (entry && !entry.initial)) return;
     const next = parseHashPage();
     if (next !== currentPage) {
       goToPage(next, { fromHash: true });
@@ -946,7 +950,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
   window.addEventListener('resize', handleResize);
   document.addEventListener('click', handleDocumentClick);
 
-  const wbFooterControl = mountFooterWhiteboardControl(rootEl.querySelector('#wb-footer-mount'), {
+  const wbFooterControl = (session?.mountMenu || mountFooterWhiteboardControl)(rootEl.querySelector('#wb-footer-mount'), {
     onBeforeOpen: () => setToolsOpen(false),
     onThemeSync: (nextTheme) => {
       activeTheme = nextTheme;
@@ -995,6 +999,8 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
     });
 
   return function unmountPdfPresenter() {
+    teacherTools?.commitText?.();
+    Object.assign(view,{page:currentPage,spread:spreadMode,zoom,x:scrollArea?.scrollLeft||0,y:scrollArea?.scrollTop||0});
     saveCurrentPageAnnotations();
     isDestroyed = true;
     thumbQueue.length = 0;
@@ -1026,7 +1032,7 @@ export function mountPdfPresenter(rootEl, book, { onBackToLauncher }) {
       } catch (_) {}
       pdfDoc = null;
     }
-    if (book.isLocalFile && book.url) {
+    if (!session && book.isLocalFile && book.url) {
       URL.revokeObjectURL(book.url);
     }
     scrollArea.removeEventListener('wheel', handleWheel);

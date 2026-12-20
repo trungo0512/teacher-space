@@ -1,6 +1,6 @@
 {
   "name": "teacher-space",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Teacher-Space - The all-in-one, lightweight, and local workspace that unifies every tool you need to teach and present.",
   "private": true,
   "type": "module",

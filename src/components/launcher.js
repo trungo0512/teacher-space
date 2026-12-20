@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../lib/settingsIcon.js';
 import { escapeHtml } from '../lib/markdown.js';
 import { renderSlideSyntaxGuide } from './slideSyntaxGuide.js';
 import { getCustomRootFolders, getPublicDecks, getRootFolderMeta, getSubfolders } from '../lib/decks.js';
@@ -147,7 +148,7 @@ const DASH_SVG = {
   mail: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.2" width="12" height="9.6" rx="1.8"/><path d="m2.6 4.4 5.4 4.1 5.4-4.1"/></svg>',
   apollo: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2.2 10.6 6.8 15.2 8.4l-4.6 1.6L9 14.6l-1.6-4.6L2.8 8.4l4.6-1.6L9 2.2Z"/><circle cx="14.2" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>',
   sidebarToggle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.6"/><path d="M6 2.6v10.8"/></svg>',
-  settings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.3M8 12.8v1.3M3.7 3.7l.9.9M11.4 11.4l.9.9M1.9 8h1.3M12.8 8h1.3M3.7 12.3l.9-.9M11.4 4.6l.9-.9"/></svg>'
+  settings: settingsGearSvg()
 };
 
 function getStableToneIndex(str) {
@@ -1247,13 +1248,10 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     };
 
     const projectTodos = allTodos.filter(matchesProject);
-    const counts = {
-      all: projectTodos.filter((it) => !it.done).length,
-      today: projectTodos.filter((it) => !it.done && (it.dueDate === today || (it.remindAt && it.remindAt.slice(0, 10) === today))).length,
-      upcoming: projectTodos.filter((it) => !it.done && it.dueDate && it.dueDate > today).length,
-      overdue: projectTodos.filter((it) => isTaskOverdue(it, nowMs)).length,
-      done: projectTodos.filter((it) => it.done).length
-    };
+    const overdueCount = projectTodos.filter((it) => isTaskOverdue(it, nowMs)).length;
+    const selectedProject = !taskProjectId ? t('projAll')
+      : taskProjectId === '__none__' ? t('projNone') : (projMap.get(taskProjectId)?.title || t('projAll'));
+    const filterLabel = lang === 'vi' ? 'Lọc theo dự án' : 'Filter by project';
 
     const visibleTodos = projectTodos.filter((it) => {
       if (taskFilter === 'today') return !it.done && (it.dueDate === today || (it.remindAt && it.remindAt.slice(0, 10) === today));
@@ -1284,51 +1282,34 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
     return `
       <div class="dk-tasks-panel">
         <div class="dk-tasks-head">
-          <div class="dash-sub-pills-band">
+          <div class="dk-status-tabs" role="group" aria-label="${escapeHtml(t('tasksFolderSub'))}">
             ${[
-              ['all', t('taskFilterAll'), counts.all],
-              ['today', t('taskFilterToday'), counts.today],
-              ['upcoming', t('taskFilterUpcoming'), counts.upcoming],
-              ['overdue', t('taskFilterOverdue'), counts.overdue],
-              ['done', t('taskFilterDone'), counts.done]
-            ]
-              .map(
-                ([fid, flbl, fcnt]) => `
-              <button type="button" class="dash-sub-pill ${taskFilter === fid ? 'is-active' : ''}" data-task-filter="${fid}">
-                <span>${escapeHtml(flbl)}</span>
-                <span class="dash-sub-pill-cnt">${fcnt}</span>
-              </button>`
-              )
-              .join('')}
+              ['all', t('taskFilterAll')], ['today', t('taskFilterToday')],
+              ['upcoming', t('taskFilterUpcoming')], ['overdue', t('taskFilterOverdue')], ['done', t('taskFilterDone')]
+            ].map(([fid, label]) => `
+              <button type="button" class="dk-status-tab" aria-pressed="${taskFilter === fid}" data-task-filter="${fid}">
+                ${escapeHtml(label)}${fid === 'overdue' && overdueCount ? `<span class="dk-status-count">${overdueCount}</span>` : ''}
+              </button>`).join('')}
           </div>
-          <div class="dk-tasks-hint">${escapeHtml(t('tasksFolderSub'))}</div>
-        </div>
-
-        <div class="dk-tasks-projects-band dash-sub-pills-band">
-          <button type="button" class="dash-sub-pill ${taskProjectId === '' ? 'is-active' : ''}" data-task-project="">
-            <span>${escapeHtml(t('projAll'))}</span>
-            <span class="dash-sub-pill-cnt">${allTodos.filter((it) => !it.done).length}</span>
-          </button>
-          <button type="button" class="dash-sub-pill ${taskProjectId === '__none__' ? 'is-active' : ''}" data-task-project="__none__">
-            <span>${escapeHtml(t('projNone'))}</span>
-            <span class="dash-sub-pill-cnt">${allTodos.filter((it) => !it.done && (!it.projectId || !projMap.has(it.projectId))).length}</span>
-          </button>
-          ${projects
-            .map((p) => {
-              const pCnt = allTodos.filter((it) => !it.done && it.projectId === p.id).length;
-              return `
-                <div class="dash-sub-pill-wrap ${taskProjectId === p.id ? 'is-active' : ''}">
-                  <button type="button" class="dash-sub-pill ${taskProjectId === p.id ? 'is-active' : ''}" data-task-project="${escapeHtml(p.id)}">
-                    <span>${escapeHtml(p.title)}</span>
-                    <span class="dash-sub-pill-cnt">${pCnt}</span>
-                  </button>
-                  <button type="button" class="dash-sub-pill-act" data-rename-project="${escapeHtml(p.id)}" title="${escapeHtml(t('rename'))}">✎</button>
-                  <button type="button" class="dash-sub-pill-act is-del" data-delete-project="${escapeHtml(p.id)}" title="${escapeHtml(t('delete'))}">×</button>
-                </div>
-              `;
-            })
-            .join('')}
-          <button type="button" class="dash-sub-pill is-add-btn" data-new-project>${escapeHtml(t('projNew'))}</button>
+          <details class="dk-project-filter">
+            <summary title="${escapeHtml(filterLabel)}" aria-label="${escapeHtml(filterLabel + ': ' + selectedProject)}">
+              <span>${escapeHtml(selectedProject)}</span><i aria-hidden="true"></i>
+            </summary>
+            <div class="dk-project-menu" role="group" aria-label="${escapeHtml(filterLabel)}">
+              <div class="dk-project-options">
+                ${[['', t('projAll')], ['__none__', t('projNone')], ...projects.map(p => [p.id, p.title])]
+                  .map(([id, label]) => `<div class="dk-project-option">
+                    <button type="button" class="dk-project-choice" data-task-project="${escapeHtml(id)}" aria-pressed="${taskProjectId === id}" title="${escapeHtml(label)}">
+                      <span>${escapeHtml(label)}</span><span aria-hidden="true">${taskProjectId === id ? '&#10003;' : ''}</span>
+                    </button>
+                    ${id && id !== '__none__' ? `
+                      <button type="button" class="dk-project-action" data-rename-project="${escapeHtml(id)}" aria-label="${escapeHtml(t('rename') + ': ' + label)}" title="${escapeHtml(t('rename'))}">&#9998;</button>
+                      <button type="button" class="dk-project-action" data-delete-project="${escapeHtml(id)}" aria-label="${escapeHtml(t('delete') + ': ' + label)}" title="${escapeHtml(t('delete'))}">&times;</button>` : ''}
+                  </div>`).join('')}
+              </div>
+              <button type="button" class="dk-project-new" data-new-project>${escapeHtml(t('projNew'))}</button>
+            </div>
+          </details>
         </div>
 
         <form class="dk-tasks-form" id="dk-task-add-form">
@@ -1586,9 +1567,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       const countEl = rootEl.querySelector(`[data-tree-count="${f.id}"]`);
       if (countEl) countEl.textContent = String(getFolderTotalItemsCount(f));
     });
-    const totalAll = getAllUnifiedItems().length;
-    const subEl = rootEl.querySelector('.dash-brand-sub');
-    if (subEl) subEl.textContent = t('dashWorkspaceSub', { n: totalAll });
   }
 
   const settingsHub = createApolloSettingsHub({
@@ -2172,12 +2150,26 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   function bindTasksPlannerEvents(wsEl) {
     const lang = getLang();
     const editDrafts = new Map();
+    const projectFilter = wsEl.querySelector('.dk-project-filter');
+    const projectTrigger = projectFilter?.querySelector('summary');
+    projectFilter?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && projectFilter.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        projectFilter.open = false;
+        projectTrigger?.focus();
+      }
+    });
+    projectFilter?.addEventListener('focusout', (event) => {
+      if (event.relatedTarget && !projectFilter.contains(event.relatedTarget)) projectFilter.open = false;
+    });
 
     wsEl.querySelectorAll('[data-task-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         taskFilter = btn.dataset.taskFilter || 'all';
         saveLauncherView();
         renderWorkspace();
+        wsEl.querySelector('[data-task-filter][aria-pressed="true"]')?.focus({ preventScroll: true });
       });
     });
 
@@ -2186,10 +2178,12 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         taskProjectId = btn.dataset.taskProject ?? '';
         saveLauncherView();
         renderWorkspace();
+        wsEl.querySelector('.dk-project-filter summary')?.focus({ preventScroll: true });
       });
     });
 
     wsEl.querySelector('[data-new-project]')?.addEventListener('click', () => {
+      if (projectFilter) projectFilter.open = false;
       taskProjectModal = { mode: 'create', title: '' };
       taskProjectError = '';
       renderModalsOnly();
@@ -2202,6 +2196,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         const pid = btn.dataset.renameProject;
         const proj = loadProjects().find((p) => p.id === pid);
         if (!proj) return;
+        if (projectFilter) projectFilter.open = false;
         taskProjectModal = { mode: 'rename', id: proj.id, title: proj.title };
         taskProjectError = '';
         renderModalsOnly();
@@ -3274,6 +3269,7 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
         taskProjectModal = null;
         taskProjectError = '';
         renderModalsOnly();
+        rootEl.querySelector('.dk-project-filter summary')?.focus({ preventScroll: true });
       });
     });
 
@@ -3310,7 +3306,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
   function render() {
     document.title = t('launcherTitle');
     const logoUrl = getLogoForTheme(activeTheme);
-    const totalAll = getAllUnifiedItems().length;
     const pinnedSet = new Set(pinnedIds);
 
     const renderSidebarFolderGroup = (folder) => {
@@ -3326,16 +3321,16 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       return `
         <div class="dash-tree-group ${isExpanded ? 'is-expanded' : ''}" data-tree-group="${escapeHtml(folder.id)}">
           <div class="dash-tree-row ${isRowActive ? 'is-active' : ''}">
-            ${
-              hasSubs
-                ? `<button type="button" class="dash-tree-chevron" data-tree-toggle="${escapeHtml(folder.id)}" aria-expanded="${isExpanded}" aria-label="Toggle">${DASH_SVG.chevron}</button>`
-                : `<span class="dash-tree-chevron-gap" aria-hidden="true"></span>`
-            }
             <button type="button" class="dash-tree-main-btn" data-tree-folder="${escapeHtml(folder.id)}">
               <span class="dash-tree-ico is-tone-${tone}">${getFolderIconSvg(folder)}</span>
               <span class="dash-tree-label">${escapeHtml(disp.title)}</span>
               ${folder.id === 'teaching-library' ? '' : `<span class="dash-tree-count" data-tree-count="${escapeHtml(folder.id)}">${count}</span>`}
             </button>
+            ${
+              hasSubs
+                ? `<button type="button" class="dash-tree-chevron" data-tree-toggle="${escapeHtml(folder.id)}" aria-expanded="${isExpanded}" aria-label="Toggle">${DASH_SVG.chevron}</button>`
+                : ''
+            }
             <button type="button" class="dash-tree-pin ${isPin ? 'is-pinned' : ''}" data-pin-folder="${escapeHtml(folder.id)}" title="${escapeHtml(isPin ? t('dashUnpinTitle') : t('dashPinTitle'))}">
               ${DASH_SVG.pin}
             </button>
@@ -3379,7 +3374,6 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
             <img class="dash-brand-logo" src="${logoUrl}" alt="Teacher Space">
             <div class="dash-brand-text">
               <strong class="dash-brand-name">Teacher Space</strong>
-              <span class="dash-brand-sub">${escapeHtml(t('dashWorkspaceSub', { n: totalAll }))}</span>
             </div>
             ${renderAlertsToggleButton({ id: 'launcher-alerts-btn', lang: getLang() })}
             <button type="button" class="dash-collapse-left-btn" data-action="toggle-left-collapse" title="${escapeHtml(getLang() === 'vi' ? 'Thu gọn thanh bên' : 'Collapse sidebar')}" aria-label="Collapse sidebar">
@@ -3865,7 +3859,11 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       });
     }
   };
-  const handleDocClickForDropdowns = (e) => closeDkDropdownsOutside(rootEl, e);
+  const handleDocClickForDropdowns = (e) => {
+    closeDkDropdownsOutside(rootEl, e);
+    const filter = rootEl.querySelector('.dk-project-filter[open]');
+    if (filter && !filter.contains(e.target)) filter.open = false;
+  };
 
   window.addEventListener('dk-todos-updated', handleTodosOrProjectsSync);
   window.addEventListener(PROJECTS_UPDATED_EVENT, handleTodosOrProjectsSync);

@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../lib/settingsIcon.js';
 import { escapeHtml } from '../lib/markdown.js';
 import {
   buildWorkspaceCatalogSnapshot,
@@ -50,8 +51,7 @@ const STAGE_ICONS = {
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M4 7l4-4 4 4"/></svg>',
   stop:
     '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.6"/></svg>',
-  sliders:
-    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor"/><circle cx="6.5" cy="11.5" r="1.4" fill="currentColor"/></svg>',
+  settings: settingsGearSvg(),
   chevronDown:
     '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4.5 3 3 3-3"/></svg>'
 };
@@ -197,7 +197,7 @@ export function mountApolloStage(
                   <span id="apollo-model-pill-text">Apollo</span>
                 </button>
                 <button type="button" class="apollo-sleek-icon-btn" id="apollo-open-settings-inline" title="Configure">
-                  ${STAGE_ICONS.sliders}
+                  ${STAGE_ICONS.settings}
                 </button>
                 <button type="button" class="apollo-stop-pill" id="apollo-stage-stop" hidden>
                   ${STAGE_ICONS.stop}

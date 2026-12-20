@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../lib/settingsIcon.js';
 import { t, onLangChange } from '../lib/i18n.js';
 import {
   buildWorkspaceCatalogSnapshot,
@@ -17,7 +18,7 @@ const APOLLO_ICONS = {
   spark:
     '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2.2 10.6 6.8 15.2 8.4l-4.6 1.6L9 14.6l-1.6-4.6L2.8 8.4l4.6-1.6L9 2.2Z"/><circle cx="14.2" cy="14" r="1.2" fill="currentColor" stroke="none"/></svg>',
   gear:
-    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.3M8 12.8v1.3M3.7 3.7l.9.9M11.4 11.4l.9.9M1.9 8h1.3M12.8 8h1.3M3.7 12.3l.9-.9M11.4 4.6l.9-.9"/></svg>',
+    settingsGearSvg(),
   trash:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.4h10.4M6 4.4V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.4M4.3 4.4l.6 8.2a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.6-8.2"/></svg>',
   minimize:

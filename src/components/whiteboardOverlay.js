@@ -18,23 +18,31 @@ export function isWhiteboardOverlayOpen() {
   return Boolean(activeOverlay && activeOverlay.visible);
 }
 
+export async function flushWhiteboardOverlay() {
+  const rec=activeOverlay;
+  if(!rec)return true;
+  if(!rec.cleanupFn)return false;
+  return (await rec.cleanupFn.flushForSwitch?.())!==false && activeOverlay===rec;
+}
 export function closeWhiteboardOverlay() {
   if (activeOverlay) {
     try {
+      activeOverlay.removeSessionTools?.();
       activeOverlay.cleanupFn?.();
     } catch {}
     activeOverlay.hostEl?.remove();
-    activeOverlay = null;
+    const closed=activeOverlay.onClosed; activeOverlay = null; closed?.();
   }
   document.body.classList.remove('has-wb-overlay');
   notifyState();
 }
 
-export async function openWhiteboardOverlay(slug, { title = '', onThemeSync } = {}) {
+export async function openWhiteboardOverlay(slug, { title = '', onThemeSync, mountSessionTools, onClosed } = {}) {
   if (!slug) return;
 
   if (activeOverlay) {
     try {
+      activeOverlay.removeSessionTools?.();
       activeOverlay.cleanupFn?.();
     } catch {}
     activeOverlay.hostEl?.remove();
@@ -51,7 +59,7 @@ export async function openWhiteboardOverlay(slug, { title = '', onThemeSync } = 
   const record = {
     slug,
     title: title || slug,
-    hostEl,
+    hostEl, onClosed,
     cleanupFn: null,
     visible: true
   };
@@ -67,6 +75,7 @@ export async function openWhiteboardOverlay(slug, { title = '', onThemeSync } = 
       onCloseOverlay: () => closeWhiteboardOverlay(),
       onThemeSync
     });
+    record.removeSessionTools=mountSessionTools?.(hostEl);
   } catch {
     if (activeOverlay === record) {
       closeWhiteboardOverlay();

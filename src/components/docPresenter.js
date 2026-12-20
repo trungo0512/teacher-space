@@ -14,7 +14,7 @@ function parseHashPage() {
   return Number.isNaN(num) || num < 1 ? 1 : num;
 }
 
-export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
+export function mountDocPresenter(rootEl, doc, { onBackToLauncher, session, entry }) {
   const format = (doc.format || 'docx').toLowerCase(); // 'docx' | 'pptx'
   const isPptx = format === 'pptx';
 
@@ -24,9 +24,12 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));
   let totalPages = 1;
-  let currentPage = parseHashPage();
-  let zoom = 1.0;
-  let spreadMode = false; // false = 1P, true = 2P (for Word DOCX)
+  const view = entry?.state || {};
+  const ink = entry?.ink || SESSION_DOC_ANNOTATIONS;
+  let currentPage = view.page || parseHashPage();
+  let restoreScroll = true;
+  let zoom = view.zoom || 1.0;
+  let spreadMode = view.spread || false; // false = 1P, true = 2P (for Word DOCX)
   let toolsOpen = false;
   let activeToolMode = 'off';
   let teacherTools = null;
@@ -188,11 +191,11 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   const nextBtn = rootEl.querySelector('#btn-next');
 
   function pageKey(p = currentPage) {
-    return `${doc.id || doc.title}:${format}:${spreadMode ? '2p' : '1p'}:${p}`;
+    return `${entry?.key || doc.id || doc.title}:${format}:${spreadMode ? '2p' : '1p'}:${p}`;
   }
 
   function syncHash(page, replace = false) {
-    if (doc.isLocalFile) return;
+    if (doc.isLocalFile || (entry && !entry.initial)) return;
     const targetHash = `#${page}`;
     if (window.location.hash === targetHash) return;
     const url = `?book=${encodeURIComponent(doc.id)}${targetHash}`;
@@ -287,8 +290,8 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
     if (!teacherTools) return;
     try {
       const list = teacherTools.getAnnotations?.() || [];
-      if (list.length > 0) SESSION_DOC_ANNOTATIONS.set(pageKey(currentPage), list);
-      else SESSION_DOC_ANNOTATIONS.delete(pageKey(currentPage));
+      if (list.length > 0) ink.set(pageKey(currentPage), list);
+      else ink.delete(pageKey(currentPage));
     } catch {}
   }
 
@@ -322,7 +325,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
         syncToolsUi(st);
       }
     });
-    const saved = SESSION_DOC_ANNOTATIONS.get(pageKey(currentPage)) || [];
+    const saved = ink.get(pageKey(currentPage)) || [];
     if (saved.length > 0) {
       teacherTools.setAnnotations?.(saved);
     }
@@ -337,7 +340,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
         }
       });
       teacherWidgets = createTeacherWidgets(stageEl, {
-        scopeKey: `doc:${doc.id || doc.title}:${currentPage}`,
+        scopeKey: `doc:${entry?.key || doc.id || doc.title}:${currentPage}`,
         onOpenStemPicker: (opts) => stemPicker?.open(opts),
         onWidgetStateChange: ({ noteOpen, timerOpen }) => {
           rootEl.querySelector('[data-widget-action="note"]')?.classList.toggle('is-current', noteOpen);
@@ -717,6 +720,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
         showFocusedDocxPage();
         applyZoom();
         syncHash(currentPage, true);
+        if(restoreScroll){restoreScroll=false;scrollAreaEl?.scrollTo(view.x||0,view.y||0);}
         mountToolsForCurrentView();
         syncUi();
       }
@@ -1003,7 +1007,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   }
 
   function handleHashChange() {
-    if (doc.isLocalFile) return;
+    if (doc.isLocalFile || (entry && !entry.initial)) return;
     const next = parseHashPage();
     if (next !== currentPage) goToPage(next, { fromHash: true });
   }
@@ -1017,7 +1021,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   window.addEventListener('hashchange', handleHashChange);
   document.addEventListener('click', handleDocumentClick);
 
-  const wbFooterControl = mountFooterWhiteboardControl(rootEl.querySelector('#wb-footer-mount'), {
+  const wbFooterControl = (session?.mountMenu || mountFooterWhiteboardControl)(rootEl.querySelector('#wb-footer-mount'), {
     onBeforeOpen: () => setToolsOpen(false),
     onThemeSync: (nextTheme) => {
       activeTheme = nextTheme;
@@ -1032,6 +1036,8 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher }) {
   loadDocument();
 
   return function unmountDocPresenter() {
+    teacherTools?.commitText?.();
+    Object.assign(view,{page:currentPage,spread:spreadMode,zoom,x:scrollAreaEl?.scrollLeft||0,y:scrollAreaEl?.scrollTop||0});
     isDestroyed = true;
     if (pageObserver) {
       pageObserver.disconnect();

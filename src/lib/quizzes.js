@@ -1,4 +1,5 @@
 import { dkFetch } from './apiClient.js';
+import { planQuizBlanks } from './quizBlankSlots.js';
 
 const quizMetaModules = import.meta.glob(
   ['../../decks/quizzes/*/meta.json', '../../decks/quizzes/*/*/meta.json'],
@@ -464,7 +465,9 @@ export function validateQuestion(q) {
       warnings.push('quizWarnMissingMatchPair');
     }
   } else if (q.type === 'fill_blank') {
-    const blanks = Array.isArray(q.blanks) ? q.blanks : [];
+    const { active: blanks, invalid, overflow } = planQuizBlanks(q);
+    if (invalid) warnings.push('quizWarnBlankMarkerRange');
+    if (overflow) warnings.push('quizWarnTooManyBlanks');
     if (blanks.length === 0) warnings.push('quizWarnNeedBlank');
     if (blanks.some((b) => !Array.isArray(b.acceptedAnswers) || b.acceptedAnswers.filter((a) => String(a).trim()).length === 0)) {
       warnings.push('quizWarnBlankNeedsAnswer');
@@ -542,7 +545,8 @@ export function evaluateQuestionResponse(q, response) {
 
   if (q.type === 'fill_blank') {
     const mapIn = response && typeof response === 'object' ? response : {};
-    const blanks = q.blanks || [];
+    const { active: blanks, invalid, overflow } = planQuizBlanks(q);
+    if (invalid || overflow) return { status: 'review', score: 0, maxScore: 0, details: { invalidBlankSetup: true } };
     const blankResults = {};
     let hitCount = 0;
     for (const b of blanks) {

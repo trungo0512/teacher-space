@@ -1273,6 +1273,7 @@ export function createTeacherTools(
     getMode: () => mode,
     getCount: () => annotations.length,
     getAnnotations,
+    commitText: () => commitActiveTextEditor(true),
     setAnnotations,
     insertTextAtEditorOrStage(text) {
       const str = String(text || '');

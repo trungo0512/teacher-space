@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../lib/settingsIcon.js';
 import { escapeHtml, stripMarkup } from '../lib/markdown.js';
 import { registerRuntimeDeckImage, resolveDeckImage } from '../lib/decks.js';
 import { getLang, onLangChange, t } from '../lib/i18n.js';
@@ -190,7 +191,7 @@ const ICON_OPTIONS = [
 const SVG_ICONS = {
   undo: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H8"/><path d="M6 4 3.5 6.5 6 9"/></svg>',
   redo: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5h-6a3.5 3.5 0 1 0 0 7H8"/><path d="M10 4l2.5 2.5L10 9"/></svg>',
-  settings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M2.5 4.2h3.3M9.2 4.2h4.3M2.5 8h6.9M12.6 8h.9M2.5 11.8h1.9M7.6 11.8h5.9"/><circle cx="7.5" cy="4.2" r="1.6"/><circle cx="11" cy="8" r="1.6"/><circle cx="6" cy="11.8" r="1.6"/></svg>',
+  settings: settingsGearSvg(),
   close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>',
   search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>',
   arrowLeft: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8 10 12.5"/></svg>',

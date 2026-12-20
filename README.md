@@ -12,7 +12,14 @@ No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 
 
 ---
 
-## Key Features (v2.0)
+## What's new in 2.1.0
+
+- **Presenter:** open another document or create a whiteboard without ending the presentation. Switch back within the same session to resume the page and its annotations.
+- **Quiz Editor:** find questions in the editor rail, use compact question-type menus and let numbered blanks create their own answer slots.
+- **Planning:** the Library scrolls independently of the main navigation, Tasks & Planner has a compact filter bar, and calendar tags accept HEX colors.
+- **Mail:** the account switcher and folders share a compact header, with message actions in a centered toolbar.
+
+## Key Features
 
 - **Apollo AI-First Home & Resizable Right Panel (`Ctrl+J`)**:
   - Minimalist chat workspace with a sleek composer (`+ New`, `Auto` / `Manual` Mode dropdown, active model status, and quick Configure icon).

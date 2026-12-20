@@ -1,3 +1,4 @@
+import { settingsGearSvg } from '../lib/settingsIcon.js';
 import DOMPurify from 'dompurify';
 import { escapeHtml } from '../lib/markdown.js';
 import { getLang } from '../lib/i18n.js';
@@ -42,7 +43,7 @@ const MAIL_ICONS = {
   refresh:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4.8A5.4 5.4 0 1 0 13.4 9.5"/><path d="M13.2 2.4v2.6h-2.6"/></svg>',
   settings:
-    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M8 2v1.2M8 12.8V14M3.8 3.8l.9.9M11.3 11.3l.9.9M2 8h1.2M12.8 8H14M3.8 12.2l.9-.9M11.3 4.7l.9-.9"/></svg>',
+    settingsGearSvg(),
   trash:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.2h10.4M6 4.2V2.8a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v1.4M4.4 4.2l.7 8.4a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.7-8.4"/></svg>',
   chevron:
@@ -584,19 +585,33 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
     const activeSummary = summaryCache.get(summaryKey(activeMessage)) || null;
     return `
       <div class="mail-ws-detail-wrap">
-        <div class="mail-ws-action-bar">
-          <div class="mail-ws-icon-acts">
-            <button type="button" class="mail-ws-ico-btn ${activeSummary ? 'is-active' : ''}" id="mail-ws-ask-sum" ${busyAction === 'sum' ? 'disabled' : ''} title="${escapeHtml(lbl('Tóm tắt với Apollo', 'Summarize with Apollo'))}">${MAIL_ICONS.spark}<span>${busyAction === 'sum' ? '...' : escapeHtml(lbl('Tóm tắt', 'Summarize'))}</span></button>
+        <div class="mail-ws-reader-tools">
+          <div class="mail-ws-reader-tools-pill" role="group" aria-label="${escapeHtml(lbl('Thao tác với thư', 'Email actions'))}">
+            <button type="button" class="mail-ws-ico-btn ${activeSummary ? 'is-active' : ''}" id="mail-ws-ask-sum"
+              ${busyAction === 'sum' ? 'disabled' : ''} title="${escapeHtml(lbl('Tóm tắt với Apollo', 'Summarize with Apollo'))}"
+              aria-label="${escapeHtml(lbl('Tóm tắt với Apollo', 'Summarize with Apollo'))}" aria-expanded="${Boolean(activeSummary)}" aria-busy="${busyAction === 'sum'}">
+              ${MAIL_ICONS.spark}<span class="mail-ws-reader-tool-label">${busyAction === 'sum' ? '...' : escapeHtml(lbl('Tóm tắt', 'Summarize'))}</span>
+            </button>
             ${
               hideAiReply
                 ? ''
-                : `<button type="button" class="mail-ws-ico-btn" id="mail-ws-ask-reply" ${busyAction === 'reply' ? 'disabled' : ''} title="Reply with Apollo">${MAIL_ICONS.spark}<span>${busyAction === 'reply' ? escapeHtml(lbl('Đang soạn...', 'Drafting...')) : 'Reply with Apollo'}</span></button>`
+                : `<button type="button" class="mail-ws-ico-btn" id="mail-ws-ask-reply" ${busyAction === 'reply' ? 'disabled' : ''}
+                    title="${escapeHtml(lbl('Trả lời với Apollo', 'Reply with Apollo'))}" aria-label="${escapeHtml(lbl('Trả lời với Apollo', 'Reply with Apollo'))}" aria-busy="${busyAction === 'reply'}">
+                    ${MAIL_ICONS.compose}<span class="mail-ws-reader-tool-label">${escapeHtml(busyAction === 'reply' ? lbl('Đang soạn...', 'Drafting...') : lbl('Trả lời với Apollo', 'Reply with Apollo'))}</span>
+                  </button>`
             }
-            <button type="button" class="mail-ws-ico-btn" id="mail-ws-direct-reply" title="${escapeHtml(lbl('Trả lời trực tiếp', 'Reply'))}">${MAIL_ICONS.reply}</button>
-            <button type="button" class="mail-ws-ico-btn" id="mail-ws-toggle-unread" title="${escapeHtml(lbl('Đánh dấu chưa đọc', 'Mark as unread'))}">${MAIL_ICONS.unread}</button>
-            ${activeFolder !== 'archive' ? `<button type="button" class="mail-ws-ico-btn" id="mail-ws-archive-btn" title="${escapeHtml(lbl('Lưu trữ (Archive)', 'Archive'))}">${MAIL_ICONS.archive}</button>` : ''}
-            <button type="button" class="mail-ws-ico-btn" id="mail-ws-add-task" title="${escapeHtml(lbl('Thêm vào Tasks hôm nay', 'Add to Tasks'))}">${MAIL_ICONS.task}</button>
-            <button type="button" class="mail-ws-ico-btn is-danger" id="mail-ws-delete-btn" title="${escapeHtml(lbl('Xóa (chuyển vào Thùng rác)', 'Delete (Move to Trash)'))}">${MAIL_ICONS.trash}</button>
+            <button type="button" class="mail-ws-ico-btn" id="mail-ws-direct-reply" title="${escapeHtml(lbl('Trả lời trực tiếp', 'Reply'))}" aria-label="${escapeHtml(lbl('Trả lời trực tiếp', 'Reply'))}">${MAIL_ICONS.reply}</button>
+            <details class="mail-ws-reader-more">
+              <summary class="mail-ws-ico-btn" aria-label="${escapeHtml(lbl('Thao tác khác', 'More actions'))}" title="${escapeHtml(lbl('Thao tác khác', 'More actions'))}">
+                <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg>
+              </summary>
+              <div class="mail-ws-reader-more-panel">
+                <button type="button" class="mail-ws-ico-btn" id="mail-ws-toggle-unread">${MAIL_ICONS.unread}<span>${escapeHtml(lbl('Đánh dấu chưa đọc', 'Mark as unread'))}</span></button>
+                ${activeFolder !== 'archive' ? `<button type="button" class="mail-ws-ico-btn" id="mail-ws-archive-btn">${MAIL_ICONS.archive}<span>${escapeHtml(lbl('Lưu trữ', 'Archive'))}</span></button>` : ''}
+                <button type="button" class="mail-ws-ico-btn" id="mail-ws-add-task">${MAIL_ICONS.task}<span>${escapeHtml(lbl('Thêm vào việc hôm nay', 'Add to Today’s Tasks'))}</span></button>
+                <button type="button" class="mail-ws-ico-btn is-danger" id="mail-ws-delete-btn">${MAIL_ICONS.trash}<span>${escapeHtml(lbl('Chuyển vào Thùng rác', 'Move to Trash'))}</span></button>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -733,8 +748,7 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
       <section class="mail-ws-shell" aria-label="Mail Workspace">
         <header class="mail-ws-topbar">
           <div class="mail-ws-top-left">
-            <span class="mail-ws-title-mark">${MAIL_ICONS.unread}</span>
-            <strong class="mail-ws-title">Emails</strong>
+            <span class="mail-ws-title-mark" aria-hidden="true">${MAIL_ICONS.unread}</span>
             <div class="mail-ws-acc-wrap">
               <button type="button" class="mail-ws-acc-btn ${switcherOpen ? 'is-open' : ''}" id="mail-ws-acc-btn" title="${escapeHtml(lbl('Chuyển hòm thư', 'Switch mailbox'))}">
                 <span>${escapeHtml(config.email)}</span>
@@ -763,6 +777,29 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
               }
             </div>
           </div>
+          <nav class="mail-ws-navstrip" aria-label="Mail folders">
+            <button type="button" class="ctrl-btn is-active mail-ws-compose-btn" id="mail-ws-compose-btn">
+              <span class="mail-ws-ico-sm">${MAIL_ICONS.compose}</span>
+              <span>${escapeHtml(lbl('Soạn thư', 'Compose'))}</span>
+            </button>
+            <div class="mail-ws-folder-tabs" role="tablist">
+              ${folders
+                .map(
+                  (f) => `
+                <button type="button" role="tab" class="mail-ws-folder-tab ${activeFolder === f.id ? 'is-active' : ''}" data-mail-folder="${f.id}">
+                  <span>${escapeHtml(f.label)}</span>
+                  ${f.count > 0 ? `<small>${f.count}</small>` : ''}
+                </button>`
+                )
+                .join('')}
+            </div>
+            <span class="mail-ws-sync-status" role="status">${loadingList ? escapeHtml(lbl('Đang tải...', 'Syncing...')) : ''}</span>
+            ${
+              activeFolder === 'inbox'
+                ? `<button type="button" class="ctrl-btn ${unreadOnly ? 'is-active' : ''}" id="mail-ws-unread-btn">${escapeHtml(lbl('Chưa đọc', 'Unread'))}</button>`
+                : ''
+            }
+          </nav>
           <div class="mail-ws-top-right">
             <input type="search" id="mail-ws-search" class="mail-ws-search" value="${escapeHtml(searchQ)}" placeholder="${escapeHtml(lbl('Tìm kiếm email...', 'Search emails...'))}" />
             <button type="button" class="mail-ws-ico-btn ${drawerOpen ? 'is-active' : ''}" id="mail-ws-drawer-btn" title="${escapeHtml(lbl('Hỏi Apollo ngay trong Mail', 'Ask Apollo'))}">${MAIL_ICONS.spark}<span>Ask Apollo</span></button>
@@ -771,37 +808,10 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
           </div>
         </header>
 
-        <nav class="mail-ws-navstrip" aria-label="Mail folders">
-          <button type="button" class="ctrl-btn is-active mail-ws-compose-btn" id="mail-ws-compose-btn">
-            <span class="mail-ws-ico-sm">${MAIL_ICONS.compose}</span>
-            <span>${escapeHtml(lbl('Soạn thư', 'Compose'))}</span>
-          </button>
-          <div class="mail-ws-folder-tabs" role="tablist">
-            ${folders
-              .map(
-                (f) => `
-              <button type="button" role="tab" class="mail-ws-folder-tab ${activeFolder === f.id ? 'is-active' : ''}" data-mail-folder="${f.id}">
-                <span>${escapeHtml(f.label)}</span>
-                ${f.count > 0 ? `<small>${f.count}</small>` : ''}
-              </button>`
-              )
-              .join('')}
-          </div>
-          ${
-            activeFolder === 'inbox'
-              ? `<button type="button" class="ctrl-btn ${unreadOnly ? 'is-active' : ''}" id="mail-ws-unread-btn">${escapeHtml(lbl('Chưa đọc', 'Unread'))}</button>`
-              : ''
-          }
-        </nav>
-
         ${notice.text ? `<div class="mail-ws-notice is-${notice.kind === 'err' ? 'err' : 'ok'}">${escapeHtml(notice.text)}</div>` : ''}
 
         <div class="mail-ws-split ${drawerOpen ? 'has-apollo-drawer' : ''}">
-          <aside class="mail-ws-list-col">
-            <div class="mail-ws-list-head">
-              <span>${escapeHtml(currentFolderLabel)}</span>
-              ${loadingList ? `<small>${escapeHtml(lbl('Đang tải...', 'Syncing...'))}</small>` : ''}
-            </div>
+          <aside class="mail-ws-list-col" aria-label="${escapeHtml(currentFolderLabel)}" aria-busy="${loadingList}">
             <div class="mail-ws-list" role="list">
               ${renderLeftListHtml()}
             </div>
@@ -1039,6 +1049,25 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
   }
 
   function bindEvents() {
+    const readerMore = containerEl.querySelector('.mail-ws-reader-more');
+    const readerMoreTrigger = readerMore?.querySelector('summary');
+    readerMore?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && readerMore.open) {
+        e.preventDefault();
+        e.stopPropagation();
+        readerMore.open = false;
+        readerMoreTrigger?.focus({ preventScroll: true });
+      }
+    });
+    readerMore?.addEventListener('focusout', (e) => {
+      if (e.relatedTarget && !readerMore.contains(e.relatedTarget)) readerMore.open = false;
+    });
+    readerMore?.addEventListener('click', (e) => {
+      if (e.target?.closest?.('.mail-ws-reader-more-panel button') && readerMore.isConnected) {
+        readerMore.open = false;
+        readerMoreTrigger?.focus({ preventScroll: true });
+      }
+    });
     containerEl.querySelector('#mail-ws-settings-btn')?.addEventListener('click', () => onOpenMailSettings?.());
     containerEl.querySelector('#mail-ws-refresh-btn')?.addEventListener('click', () => loadFolder({ refresh: true }));
     containerEl.querySelector('#mail-ws-compose-btn')?.addEventListener('click', () => openCompose());
@@ -1509,6 +1538,8 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
   }
 
   const handleDocClick = (e) => {
+    const readerMore = containerEl.querySelector('.mail-ws-reader-more[open]');
+    if (readerMore && !readerMore.contains(e.target)) readerMore.open = false;
     if (switcherOpen && !e.target?.closest?.('.mail-ws-acc-wrap')) {
       switcherOpen = false;
       render();

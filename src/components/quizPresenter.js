@@ -1,4 +1,5 @@
 import { escapeHtml } from '../lib/markdown.js';
+import { bindDkDropdowns, closeDkDropdownsOutside, renderDkDropdown } from './dkDropdown.js';
 import { getLang, onLangChange, renderLangToggleButton, t, toggleLang } from '../lib/i18n.js';
 import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
 import {
@@ -17,10 +18,84 @@ import {
   saveQuiz,
   validateQuestion
 } from '../lib/quizzes.js';
+import { MAX_ACTIVE_BLANKS, MAX_BLANK_LABEL, planQuizBlanks, syncQuizBlankSlots } from '../lib/quizBlankSlots.js';
 
 function typeLabel(type) {
   const info = QUIZ_TYPE_BY_ID[type] || QUIZ_TYPE_BY_ID.mcq_single;
   return getLang() === 'en' ? info.labelEn : info.labelVi;
+}
+
+const editorLabel = (en, vi) => getLang() === 'en' ? en : vi;
+const hasText = (value) => Boolean(String(value ?? '').trim());
+const tfAnswerLabel = (opt) => opt?.id === 'true' ? editorLabel('True', 'Đúng')
+  : opt?.id === 'false' ? editorLabel('False', 'Sai') : String(opt?.text || '');
+const matchLeftLabel = (idx, text) => `${idx < 0 ? '?' : idx + 1}. ${text || editorLabel('Column A item', 'Mục cột A')}`;
+const matchRightLabel = (idx, text) => `${String.fromCharCode(65 + idx)}. ${text || editorLabel('Column B item', 'Mục cột B')}`;
+
+function editorWarning(key) {
+  if (key === 'quizWarnTooManyBlanks') {
+    return editorLabel(`Use at most ${MAX_ACTIVE_BLANKS} different blanks in one question.`, `Mỗi câu chỉ dùng tối đa ${MAX_ACTIVE_BLANKS} chỗ trống khác nhau.`);
+  }
+  if (key === 'quizWarnBlankMarkerRange') {
+    return editorLabel(`Number each blank from [1] to [${MAX_BLANK_LABEL}].`, `Đánh số chỗ trống từ [1] đến [${MAX_BLANK_LABEL}].`);
+  }
+  return t(key);
+}
+
+function insertBlankLabel(plan) {
+  return plan.nextLabel ? t('quizBlankInsertBtn', { n: plan.nextLabel }) : editorLabel('Insert blank', 'Chèn chỗ trống');
+}
+
+function wouldDiscardQuizAnswer(q, converted) {
+  if (!q || q.type === converted.type) return false;
+  if (q.type === 'mcq_single' || q.type === 'mcq_multi' || q.type === 'true_false') {
+    const options = q.options || [];
+    const isTf = q.type === 'true_false';
+    const authored = options.some((opt, i) =>
+      hasText(opt.explanation) || (isTf ? opt.text !== (i === 0 ? 'True' : 'False') : hasText(opt.text))
+    );
+    const hasChangedSelection = options.some((opt, i) => Boolean(opt.isCorrect) !== (i < (q.type === 'mcq_multi' ? 2 : 1)));
+    if (converted.type.startsWith('mcq_') && !isTf && options.length >= 2) {
+      return (authored || hasChangedSelection) && options.some((opt, i) =>
+        Boolean(opt.isCorrect) !== Boolean(converted.options[i]?.isCorrect));
+    }
+    return authored || hasChangedSelection;
+  }
+  if (q.type === 'fill_blank') {
+    return (q.blanks || []).some((blank) => blank.caseSensitive || hasText(blank.explanation) || (blank.acceptedAnswers || []).some(hasText));
+  }
+  if (q.type === 'matching' && q.matching) {
+    const { columnA = [], columnB = [], pairs = [], shuffleRight } = q.matching;
+    return shuffleRight === false || [...columnA, ...columnB].some((item) => hasText(item.text)) ||
+      pairs.some((pair, i) => hasText(pair.explanation) || pair.rightId !== columnB[i]?.id);
+  }
+  if (q.type === 'short_answer' && q.shortAnswer) {
+    const answer = q.shortAnswer;
+    return (answer.acceptedAnswers || []).some(hasText) || Boolean(answer.caseSensitive || answer.maxWords) || hasText(answer.placeholder);
+  }
+  if (q.type === 'free_text' && q.writing) {
+    const writing = q.writing;
+    return Boolean(writing.minWords || (writing.maxWords && writing.maxWords !== FREE_TEXT_MAX_WORDS)) ||
+      hasText(writing.sampleAnswer) || hasText(writing.rubricNotes);
+  }
+  return false;
+}
+
+function renderQuizTypeDropdown(action, currentType = '') {
+  const adding = action === 'add';
+  const title = adding ? editorLabel('+ Add Question', '+ Thêm câu hỏi') : editorLabel('Change question type', 'Đổi dạng câu hỏi');
+  return `<div class="quiz-type-dropdown${adding ? ' is-add' : ''}">${renderDkDropdown({
+    id: adding ? 'quiz-add-type' : 'quiz-change-type',
+    value: currentType,
+    placeholder: adding ? title : '',
+    options: QUIZ_TYPE_META.map(({ id }) => ({ value: id, label: typeLabel(id) })),
+    accessibleLabel: adding ? title : `${title}: ${typeLabel(currentType)}`,
+    compact: true,
+    small: true,
+    openOnHover: true,
+    showAllOptions: true,
+    inlineMenu: adding
+  })}</div>`;
 }
 
 function deterministicShuffle(items, seedStr) {
@@ -191,6 +266,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
   applyGrid(true);
   let mode = 'editor'; // 'editor' | 'preview'
   let railTab = 'questions'; // 'questions' | 'batches'
+  let railSearchQuery = '';
   let previewLayout = 'batch'; // 'batch' | 'single'
   let previewBatchIdx = 0;
   let openAccordionQid = '';
@@ -259,12 +335,11 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     const q = quiz?.questions?.[idx];
     if (!q) return;
     const card = rootEl.querySelector(`.quiz-q-item[data-q-idx="${idx}"]`);
-    if (!card) return;
-    const snip = card.querySelector('.quiz-q-snippet');
+    const snip = card?.querySelector('.quiz-q-snippet');
     if (snip) snip.textContent = q.questionText || t('quizFieldPromptPh');
     const warns = validateQuestion(q);
-    let dot = card.querySelector('.quiz-q-warn-dot');
-    const topRight = card.querySelector('.quiz-q-item-top-right');
+    let dot = card?.querySelector('.quiz-q-warn-dot');
+    const topRight = card?.querySelector('.quiz-q-item-top-right');
     if (warns.length > 0 && !dot && topRight) {
       dot = document.createElement('span');
       dot.className = 'quiz-q-warn-dot';
@@ -278,7 +353,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         warnBox.hidden = true;
       } else {
         warnBox.hidden = false;
-        warnBox.innerHTML = `<ul>${warns.map((w) => `<li>${escapeHtml(t(w))}</li>`).join('')}</ul>`;
+        warnBox.innerHTML = `<ul>${warns.map((w) => `<li>${escapeHtml(editorWarning(w))}</li>`).join('')}</ul>`;
       }
     }
   }
@@ -336,11 +411,13 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       const isMulti = q.type === 'mcq_multi';
       const opts = Array.isArray(q.options) ? q.options : [];
       return `
-        <div class="quiz-subpanel">
+        <div class="quiz-answer-stack quiz-answer-mcq">
+          ${isMulti ? `
           <div class="quiz-field-row">
-            <span class="quiz-field-label">${escapeHtml(isMulti ? t('quizMultiRuleHint') : t('quizTrueFalseLabel'))}</span>
-            <button type="button" class="ctrl-btn" data-edit-action="add-option">${escapeHtml(t('quizAddOption'))}</button>
+            <span class="quiz-hint-line">${escapeHtml(t('quizMultiRuleHint'))}</span>
+            <button type="button" class="quiz-text-action" data-edit-action="add-option">${escapeHtml(t('quizAddOption'))}</button>
           </div>
+          ` : ''}
           ${opts
             .map(
               (opt, oIdx) => `
@@ -351,7 +428,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
                     name="correct-opt-${escapeHtml(q.id)}"
                     ${opt.isCorrect ? 'checked' : ''}
                     data-opt-correct="${oIdx}"
-                    title="Mark correct"
+                    aria-label="${escapeHtml(editorLabel('Mark option', 'Chọn phương án'))} ${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))} ${escapeHtml(editorLabel('as correct', 'làm đáp án đúng'))}"
                   >
                   <span class="quiz-opt-letter">${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}</span>
                   <input
@@ -359,6 +436,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
                     class="quiz-input"
                     value="${escapeHtml(opt.text || '')}"
                     placeholder="Option ${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}"
+                    aria-label="${escapeHtml(editorLabel('Option', 'Phương án'))} ${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}"
                     data-opt-text="${oIdx}"
                   >
                   ${
@@ -372,6 +450,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
                   class="quiz-input quiz-opt-expl-input"
                   value="${escapeHtml(opt.explanation || '')}"
                   placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                  aria-label="${escapeHtml(editorLabel('Explanation for option', 'Giải thích cho phương án'))} ${escapeHtml(opt.label || String.fromCharCode(65 + oIdx))}"
                   data-opt-expl="${oIdx}"
                 >
               </div>
@@ -383,185 +462,105 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     }
 
     if (q.type === 'true_false') {
-      const opts = Array.isArray(q.options) ? q.options : [];
       return `
-        <div class="quiz-subpanel">
-          <span class="quiz-field-label">${escapeHtml(t('quizTrueFalseLabel'))}</span>
-          <div class="quiz-tf-grid">
-            ${opts
-              .map(
-                (opt, oIdx) => `
-                <div class="quiz-opt-card ${opt.isCorrect ? 'is-correct-marked' : ''}">
-                  <label class="quiz-check-pill" style="font-weight:600;">
-                    <input
-                      type="radio"
-                      name="tf-correct-${escapeHtml(q.id)}"
-                      ${opt.isCorrect ? 'checked' : ''}
-                      data-opt-correct="${oIdx}"
-                    >
-                    <span>${escapeHtml(opt.text || (opt.id === 'true' ? 'True' : 'False'))}</span>
-                  </label>
-                  <input
-                    type="text"
-                    class="quiz-input quiz-opt-expl-input"
-                    value="${escapeHtml(opt.explanation || '')}"
-                    placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
-                    data-opt-expl="${oIdx}"
-                  >
-                </div>
-              `
-              )
-              .join('')}
+        <fieldset class="quiz-answer-stack quiz-answer-tf">
+          <legend class="quiz-hint-line">${escapeHtml(t('quizTrueFalseLabel'))}</legend>
+          <div class="quiz-tf-choices">
+            ${(q.options || []).map((opt, idx) => `
+              <label class="quiz-tf-choice${opt.isCorrect ? ' is-correct-marked' : ''}">
+                <input type="radio" name="tf-correct-${escapeHtml(q.id)}" ${opt.isCorrect ? 'checked' : ''} data-opt-correct="${idx}">
+                <span>${escapeHtml(tfAnswerLabel(opt))}</span>
+              </label>
+            `).join('')}
           </div>
-        </div>
+        </fieldset>
       `;
     }
 
     if (q.type === 'matching') {
-      const m = q.matching || { shuffleRight: true, columnA: [], columnB: [], pairs: [] };
-      return `
-        <div class="quiz-subpanel">
-          <div class="quiz-match-columns">
-            <div class="quiz-match-col-list">
-              <div class="quiz-field-row">
-                <span class="quiz-field-label">${escapeHtml(t('quizMatchColA'))}</span>
-                <button type="button" class="quiz-mini-btn" data-edit-action="add-match-a">${escapeHtml(t('quizMatchAddLeft'))}</button>
-              </div>
-              ${m.columnA
-                .map(
-                  (item, idx) => `
-                  <div class="quiz-match-row">
-                    <span class="quiz-opt-letter">${idx + 1}</span>
-                    <input type="text" class="quiz-input" value="${escapeHtml(item.text || '')}" data-match-a-text="${idx}" placeholder="Column A item ${idx + 1}">
-                    ${m.columnA.length > 2 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-match-a" data-idx="${idx}">×</button>` : ''}
-                  </div>
-                `
-                )
-                .join('')}
+      const m = q.matching || { columnA: [], columnB: [], pairs: [], shuffleRight: true };
+      const renderColumn = (side, items) => {
+        const right = side === 'b';
+        const columnLabel = t(right ? 'quizMatchColB' : 'quizMatchColA');
+        return `
+          <div class="quiz-match-col-list">
+            <div class="quiz-field-row">
+              <span class="quiz-field-label">${escapeHtml(columnLabel)}</span>
+              <button type="button" class="quiz-text-action" data-edit-action="add-match-${side}">${escapeHtml(t(right ? 'quizMatchAddRight' : 'quizMatchAddLeft'))}</button>
             </div>
-
-            <div class="quiz-match-col-list">
-              <div class="quiz-field-row">
-                <span class="quiz-field-label">${escapeHtml(t('quizMatchColB'))}</span>
-                <button type="button" class="quiz-mini-btn" data-edit-action="add-match-b">${escapeHtml(t('quizMatchAddRight'))}</button>
-              </div>
-              ${m.columnB
-                .map(
-                  (item, idx) => `
-                  <div class="quiz-match-row">
-                    <span class="quiz-opt-letter">${String.fromCharCode(65 + idx)}</span>
-                    <input type="text" class="quiz-input" value="${escapeHtml(item.text || '')}" data-match-b-text="${idx}" placeholder="Column B item ${String.fromCharCode(65 + idx)}">
-                    ${m.columnB.length > 2 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-match-b" data-idx="${idx}">×</button>` : ''}
-                  </div>
-                `
-                )
-                .join('')}
-            </div>
+            ${items.map((item, idx) => {
+              const key = right ? String.fromCharCode(65 + idx) : idx + 1;
+              const name = `${columnLabel} ${key}`;
+              return `
+                <div class="quiz-match-row">
+                  <span class="quiz-opt-letter">${key}</span>
+                  <input type="text" class="quiz-input" value="${escapeHtml(item.text || '')}"
+                    data-match-${side}-text="${idx}" aria-label="${escapeHtml(name)}" placeholder="${escapeHtml(name)}">
+                  ${items.length > 2 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-match-${side}" data-idx="${idx}" aria-label="${escapeHtml(t('delete'))} ${escapeHtml(name)}">×</button>` : ''}
+                </div>
+              `;
+            }).join('')}
           </div>
-
-          <label class="quiz-check-pill">
+        `;
+      };
+      return `
+        <div class="quiz-answer-stack quiz-answer-match">
+          <div class="quiz-match-columns">
+            ${renderColumn('a', m.columnA)}
+            ${renderColumn('b', m.columnB)}
+          </div>
+          <label class="quiz-match-case">
             <input type="checkbox" ${m.shuffleRight !== false ? 'checked' : ''} data-match-shuffle>
             <span>${escapeHtml(t('quizMatchShuffleRight'))}</span>
           </label>
-
-          <span class="quiz-field-label">${escapeHtml(t('quizMatchPairs'))}</span>
-          ${m.pairs
-            .map((pair, pIdx) => {
-              const leftObj = m.columnA.find((a) => a.id === pair.leftId);
+          <h4>${escapeHtml(t('quizMatchPairs'))}</h4>
+          <div class="quiz-answer-stack">
+            ${m.pairs.map((pair, pIdx) => {
+              const leftIdx = m.columnA.findIndex((item) => item.id === pair.leftId);
+              const left = m.columnA[leftIdx];
               return `
-                <div class="quiz-pair-card">
-                  <div class="quiz-pair-map-row">
-                    <div style="font-size:13px;font-weight:600;">${pIdx + 1}. ${escapeHtml(leftObj?.text || `Item ${pIdx + 1}`)}</div>
-                    <span style="color:var(--ink-secondary);">-&gt;</span>
-                    <select class="quiz-select" data-match-pair-right="${pIdx}">
-                      <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
-                      ${m.columnB
-                        .map(
-                          (bItem, bIdx) =>
-                            `<option value="${escapeHtml(bItem.id)}" ${pair.rightId === bItem.id ? 'selected' : ''}>${String.fromCharCode(65 + bIdx)}. ${escapeHtml(bItem.text || `B${bIdx + 1}`)}</option>`
-                        )
-                        .join('')}
-                    </select>
-                  </div>
-                  <input
-                    type="text"
-                    class="quiz-input quiz-opt-expl-input"
-                    value="${escapeHtml(pair.explanation || '')}"
-                    placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
-                    data-match-pair-expl="${pIdx}"
-                  >
-                </div>
+                <label class="quiz-pair-map-row">
+                  <span class="quiz-pair-label" data-match-left-label="${leftIdx}">${escapeHtml(matchLeftLabel(leftIdx, left?.text))}</span>
+                  <span aria-hidden="true">→</span>
+                  <select class="quiz-select" data-match-pair-right="${pIdx}">
+                    <option value="">${escapeHtml(t('quizMatchPickRight'))}</option>
+                    ${m.columnB.map((item, idx) => `
+                      <option value="${escapeHtml(item.id)}" data-match-right-label="${idx}" ${pair.rightId === item.id ? 'selected' : ''}>${escapeHtml(matchRightLabel(idx, item.text))}</option>
+                    `).join('')}
+                  </select>
+                </label>
               `;
-            })
-            .join('')}
+            }).join('')}
+          </div>
         </div>
       `;
     }
 
     if (q.type === 'fill_blank') {
-      const blanks = Array.isArray(q.blanks) ? q.blanks : [];
-      return `
-        <div class="quiz-subpanel">
-          <div class="quiz-field-row">
-            <span class="quiz-hint-line">${escapeHtml(t('quizBlankHint'))}</span>
-            <div style="display:flex;gap:6px;">
-              <button type="button" class="quiz-mini-btn" data-edit-action="insert-blank">${escapeHtml(t('quizBlankInsertBtn', { n: blanks.length + 1 }))}</button>
-              <button type="button" class="ctrl-btn" data-edit-action="add-blank">${escapeHtml(t('quizBlankAddBtn'))}</button>
-            </div>
-          </div>
-          ${blanks
-            .map(
-              (blk, bIdx) => `
-              <div class="quiz-opt-card">
-                <div class="quiz-opt-main-row">
-                  <span class="quiz-opt-letter">[${escapeHtml(blk.label || String(bIdx + 1))}]</span>
-                  <input
-                    type="text"
-                    class="quiz-input"
-                    value="${escapeHtml((blk.acceptedAnswers || []).join('; '))}"
-                    placeholder="${escapeHtml(t('quizBlankAcceptedPh'))}"
-                    data-blank-accepted="${bIdx}"
-                  >
-                  <label class="quiz-check-pill" style="white-space:nowrap;">
-                    <input type="checkbox" ${blk.caseSensitive ? 'checked' : ''} data-blank-case="${bIdx}">
-                    <span>Aa</span>
-                  </label>
-                  ${blanks.length > 1 ? `<button type="button" class="quiz-mini-btn is-danger" data-edit-action="remove-blank" data-idx="${bIdx}">×</button>` : ''}
-                </div>
-                <input
-                  type="text"
-                  class="quiz-input quiz-opt-expl-input"
-                  value="${escapeHtml(blk.explanation || '')}"
-                  placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
-                  data-blank-expl="${bIdx}"
-                >
-              </div>
-            `
-            )
-            .join('')}
-        </div>
-      `;
+      return `<div class="quiz-blanks-host">${renderBlankAnswerRows(planQuizBlanks(q))}</div>`;
     }
 
     if (q.type === 'short_answer') {
       const sa = q.shortAnswer || { acceptedAnswers: [], caseSensitive: false, maxWords: 0, placeholder: '' };
       return `
-        <div class="quiz-subpanel">
+        <div class="quiz-answer-stack quiz-answer-short">
           <label class="quiz-field">
             <span class="quiz-field-label">${escapeHtml(t('quizShortAccepted'))}</span>
-            <textarea class="quiz-textarea" style="min-height:66px;" placeholder="${escapeHtml(t('quizShortAcceptedPh'))}" data-short-accepted>${escapeHtml((sa.acceptedAnswers || []).join('\n'))}</textarea>
+            <textarea class="quiz-textarea" rows="3" placeholder="${escapeHtml(t('quizShortAcceptedPh'))}" data-short-accepted>${escapeHtml((sa.acceptedAnswers || []).join('\n'))}</textarea>
+            <span class="quiz-hint-line">${escapeHtml(editorLabel('Put one accepted answer on each line.', 'Mỗi đáp án được chấp nhận để trên một dòng.'))}</span>
           </label>
-          <div class="quiz-tf-grid">
+          <div class="quiz-answer-settings">
             <label class="quiz-field">
               <span class="quiz-field-label">${escapeHtml(t('quizShortMaxWords'))}</span>
               <input type="number" min="0" max="50" class="quiz-input" value="${Number(sa.maxWords) || 0}" data-short-maxwords>
+              <span class="quiz-hint-line">${escapeHtml(editorLabel('0 means no word limit.', 'Nhập 0 nếu không giới hạn số từ.'))}</span>
             </label>
             <label class="quiz-field">
               <span class="quiz-field-label">${escapeHtml(t('quizShortPhLabel'))}</span>
               <input type="text" class="quiz-input" value="${escapeHtml(sa.placeholder || '')}" data-short-placeholder>
             </label>
           </div>
-          <label class="quiz-check-pill">
+          <label class="quiz-match-case">
             <input type="checkbox" ${sa.caseSensitive ? 'checked' : ''} data-short-case>
             <span>${escapeHtml(t('quizCaseSensitive'))}</span>
           </label>
@@ -569,20 +568,54 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       `;
     }
 
-    // free_text (strict max 400 words cap)
-    const w = q.writing || { maxWords: FREE_TEXT_MAX_WORDS, minWords: 0, sampleAnswer: '', rubricNotes: '' };
+    const w = q.writing || {};
     return `
-      <div class="quiz-subpanel">
-        <div class="quiz-tf-grid">
-          <label class="quiz-field">
-            <span class="quiz-field-label">${escapeHtml(t('quizFreeMaxWords'))}</span>
-            <input type="number" min="1" max="400" class="quiz-input" value="${Math.min(FREE_TEXT_MAX_WORDS, Number(w.maxWords) || FREE_TEXT_MAX_WORDS)}" data-free-maxwords>
-          </label>
+      <div class="quiz-answer-stack quiz-answer-writing">
+        <span class="quiz-hint-line">${escapeHtml(editorLabel('Free text does not have an automatic correct answer.', 'Bài viết tự do không có đáp án chấm đúng tự động.'))}</span>
+        <div class="quiz-answer-settings">
           <label class="quiz-field">
             <span class="quiz-field-label">${escapeHtml(t('quizFreeMinWords'))}</span>
-            <input type="number" min="0" max="400" class="quiz-input" value="${Number(w.minWords) || 0}" data-free-minwords>
+            <input type="number" min="0" max="${FREE_TEXT_MAX_WORDS}" class="quiz-input" value="${Number(w.minWords) || 0}" data-free-minwords>
+          </label>
+          <label class="quiz-field">
+            <span class="quiz-field-label">${escapeHtml(t('quizFreeMaxWords'))}</span>
+            <input type="number" min="1" max="${FREE_TEXT_MAX_WORDS}" class="quiz-input" value="${Math.min(FREE_TEXT_MAX_WORDS, Number(w.maxWords) || FREE_TEXT_MAX_WORDS)}" data-free-maxwords>
           </label>
         </div>
+      </div>
+    `;
+  }
+
+  function renderTypeFeedback(q) {
+    if (q.type === 'true_false') {
+      return `<div class="quiz-answer-settings">
+        ${(q.options || []).map((opt, idx) => `
+          <label class="quiz-field">
+            <span class="quiz-field-label">${escapeHtml(editorLabel('Why', 'Vì sao'))} ${escapeHtml(tfAnswerLabel(opt))}?</span>
+            <input type="text" class="quiz-input" value="${escapeHtml(opt.explanation || '')}"
+              placeholder="${escapeHtml(t('quizFieldOptExplPh'))}" data-opt-expl="${idx}">
+          </label>
+        `).join('')}
+      </div>`;
+    }
+    if (q.type === 'matching') {
+      const m = q.matching || { columnA: [], pairs: [] };
+      if (!m.pairs.length) return '';
+      return `<div class="quiz-answer-stack">
+        <span class="quiz-hint-line">${escapeHtml(editorLabel('Explain a pair when learners need more context.', 'Thêm giải thích cho cặp cần làm rõ.'))}</span>
+        ${m.pairs.map((pair, idx) => {
+          const leftIdx = m.columnA.findIndex((item) => item.id === pair.leftId);
+          return `<label class="quiz-field">
+            <span class="quiz-field-label" data-match-left-label="${leftIdx}">${escapeHtml(matchLeftLabel(leftIdx, m.columnA[leftIdx]?.text))}</span>
+            <input type="text" class="quiz-input" value="${escapeHtml(pair.explanation || '')}"
+              placeholder="${escapeHtml(t('quizFieldOptExplPh'))}" data-match-pair-expl="${idx}">
+          </label>`;
+        }).join('')}
+      </div>`;
+    }
+    if (q.type === 'free_text') {
+      const w = q.writing || {};
+      return `
         <label class="quiz-field">
           <span class="quiz-field-label">${escapeHtml(t('quizFreeSample'))}</span>
           <textarea class="quiz-textarea" rows="4" placeholder="${escapeHtml(t('quizFreeSamplePh'))}" data-free-sample>${escapeHtml(w.sampleAnswer || '')}</textarea>
@@ -591,6 +624,42 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
           <span class="quiz-field-label">${escapeHtml(t('quizFreeRubric'))}</span>
           <textarea class="quiz-textarea" rows="2" placeholder="${escapeHtml(t('quizFreeRubricPh'))}" data-free-rubric>${escapeHtml(w.rubricNotes || '')}</textarea>
         </label>
+      `;
+    }
+    return '';
+  }
+
+  function renderBlankAnswerRows(plan) {
+    return `
+      <div class="quiz-answer-stack quiz-answer-blanks">
+        <span class="quiz-hint-line">${escapeHtml(editorLabel('Separate accepted answers with a semicolon.', 'Phân cách các đáp án được chấp nhận bằng dấu chấm phẩy.'))}</span>
+        ${plan.active.length ? '' : `<span class="quiz-hint-line">${escapeHtml(editorLabel('Type a marker like [1] in the question to add its answer here.', 'Gõ ký hiệu như [1] trong câu hỏi để thêm ô đáp án ở đây.'))}</span>`}
+        ${plan.active.map((blank) => {
+          const label = escapeHtml(blank.label);
+          const id = escapeHtml(blank.id);
+          return `
+            <div class="quiz-opt-card">
+              <div class="quiz-opt-main-row">
+                <span class="quiz-opt-letter">[${label}]</span>
+                <input type="text" class="quiz-input" value="${escapeHtml((blank.acceptedAnswers || []).join('; '))}"
+                  placeholder="${escapeHtml(t('quizBlankAcceptedPh'))}"
+                  aria-label="${escapeHtml(editorLabel('Accepted answers for blank', 'Đáp án cho ô'))} [${label}]"
+                  data-blank-accepted="${id}">
+                <label class="quiz-match-case">
+                  <input type="checkbox" ${blank.caseSensitive ? 'checked' : ''} data-blank-case="${id}">
+                  <span>${escapeHtml(editorLabel('Match case', 'Phân biệt hoa thường'))}</span>
+                </label>
+              </div>
+              <input type="text" class="quiz-input quiz-opt-expl-input" value="${escapeHtml(blank.explanation || '')}"
+                placeholder="${escapeHtml(t('quizFieldOptExplPh'))}"
+                aria-label="${escapeHtml(editorLabel('Explanation for blank', 'Giải thích cho ô'))} [${label}]" data-blank-expl="${id}">
+            </div>
+          `;
+        }).join('')}
+        ${plan.retained.length ? `<span class="quiz-hint-line">${escapeHtml(editorLabel(
+          'Saved answers for removed markers are hidden. Type the same number to restore an answer.',
+          'Đáp án của các ký hiệu đã bỏ vẫn được giữ. Gõ lại đúng số để khôi phục.'
+        ))}</span>` : ''}
       </div>
     `;
   }
@@ -682,12 +751,77 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     `;
   }
 
+  function matchesRailSearch(item, idx, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    const numMatch = q.match(/^#?q?-?(\d+)$/i);
+    if (numMatch) {
+      return (
+        idx + 1 === Number(numMatch[1]) ||
+        String(idx + 1).includes(numMatch[1]) ||
+        String(item.id || '').toLowerCase() === q
+      );
+    }
+    const haystack = [
+      item.questionText,
+      item.instruction,
+      item.generalExplanation,
+      (item.options || []).map((o) => o?.text || '').join(' '),
+      (item.blanks || []).flatMap((b) => b?.acceptedAnswers || []).join(' '),
+      (item.shortAnswer?.acceptedAnswers || []).join(' ')
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  }
+
+  function renderQuestionRailItemsHtml(questions, safeIdx) {
+    if (!questions || questions.length === 0) {
+      return `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`;
+    }
+    const matched = questions
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item, idx }) => matchesRailSearch(item, idx, railSearchQuery));
+    if (matched.length === 0) {
+      return `<div class="quiz-hint-line">${escapeHtml(editorLabel('No matching questions.', 'Không tìm thấy câu hỏi phù hợp.'))}</div>`;
+    }
+    return matched.map(({ item, idx }) => {
+      const info = QUIZ_TYPE_BY_ID[item.type] || QUIZ_TYPE_BY_ID.mcq_single;
+      const itemWarns = validateQuestion(item);
+      const num = String(idx + 1).padStart(2, '0');
+      return `
+        <div class="quiz-q-item ${idx === safeIdx ? 'is-selected' : ''}" data-q-idx="${idx}">
+          <button type="button" class="quiz-q-select" data-select-q="${idx}" ${idx === safeIdx ? 'aria-current="true"' : ''}>
+            <span class="quiz-q-item-top">
+              <span class="quiz-q-num">#${num}</span>
+              <span class="quiz-q-item-top-right">
+                ${itemWarns.length > 0 ? `<span class="quiz-q-warn-dot" title="${escapeHtml(editorLabel('Incomplete', 'Chưa hoàn chỉnh'))}"></span>` : ''}
+                <span class="quiz-type-badge" title="${escapeHtml(typeLabel(item.type))}">${escapeHtml(info.code)}</span>
+              </span>
+            </span>
+            <span class="quiz-q-snippet">${escapeHtml(item.questionText || t('quizFieldPromptPh'))}</span>
+          </button>
+          <details class="quiz-q-disclosure" data-quiz-disclosure>
+            <summary class="quiz-q-more" aria-label="${escapeHtml(editorLabel('Actions for question', 'Thao tác cho câu'))} ${num}" title="${escapeHtml(editorLabel('Question actions', 'Thao tác với câu hỏi'))}">⋯</summary>
+            <div class="quiz-q-item-actions">
+              <button type="button" class="quiz-text-action" data-q-move="-1" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>${escapeHtml(t('quizMoveUp'))}</button>
+              <button type="button" class="quiz-text-action" data-q-move="1" data-idx="${idx}" ${idx === questions.length - 1 ? 'disabled' : ''}>${escapeHtml(t('quizMoveDown'))}</button>
+              <button type="button" class="quiz-text-action" data-q-dup="${idx}">${escapeHtml(t('quizDuplicate'))}</button>
+              <button type="button" class="quiz-text-action is-danger" data-q-del="${idx}">${escapeHtml(t('delete'))}</button>
+            </div>
+          </details>
+        </div>
+      `;
+    }).join('');
+  }
+
   function renderEditorWorkspace() {
     const questions = quiz.questions || [];
     const safeIdx = Math.max(0, Math.min(questions.length - 1, selectedIdx));
     selectedIdx = safeIdx;
     const q = questions[safeIdx] || null;
     const warns = q ? validateQuestion(q) : [];
+    const blankPlan = q?.type === 'fill_blank' ? planQuizBlanks(q) : null;
     const isEn = getLang() === 'en';
     const resolvedBatches = resolveQuizBatches(quiz, getLang(), {
       includeEmptyCustom: quiz.batchConfig?.mode === 'custom'
@@ -714,48 +848,22 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
             railTab === 'batches'
               ? renderBatchesRailContent(questions)
               : `
-                <div class="quiz-q-list">
-                  ${
-                    questions.length === 0
-                      ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
-                      : questions
-                          .map((item, idx) => {
-                            const info = QUIZ_TYPE_BY_ID[item.type] || QUIZ_TYPE_BY_ID.mcq_single;
-                            const itemWarns = validateQuestion(item);
-                            return `
-                              <div class="quiz-q-item ${idx === safeIdx ? 'is-selected' : ''}" data-q-idx="${idx}">
-                                <div class="quiz-q-item-top">
-                                  <span class="quiz-q-num">#${String(idx + 1).padStart(2, '0')}</span>
-                                  <span class="quiz-q-item-top-right" style="display:inline-flex;align-items:center;gap:5px;">
-                                    ${itemWarns.length > 0 ? '<span class="quiz-q-warn-dot" title="Incomplete"></span>' : ''}
-                                    <span class="quiz-type-badge">${escapeHtml(info.code)}</span>
-                                  </span>
-                                </div>
-                                <div class="quiz-q-snippet">${escapeHtml(item.questionText || t('quizFieldPromptPh'))}</div>
-                                <div class="quiz-q-item-actions">
-                                  <button type="button" class="quiz-mini-btn" data-q-move="-1" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveUp'))}">↑</button>
-                                  <button type="button" class="quiz-mini-btn" data-q-move="1" data-idx="${idx}" ${idx === questions.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('quizMoveDown'))}">↓</button>
-                                  <button type="button" class="quiz-mini-btn" data-q-dup="${idx}" title="${escapeHtml(t('quizDuplicate'))}">⧉</button>
-                                  <button type="button" class="quiz-mini-btn is-danger" data-q-del="${idx}" title="${escapeHtml(t('delete'))}">×</button>
-                                </div>
-                              </div>
-                            `;
-                          })
-                          .join('')
-                  }
+                <div class="quiz-rail-search-wrap">
+                  <input
+                    type="text"
+                    class="quiz-rail-search-input"
+                    id="quiz-rail-search"
+                    value="${escapeHtml(railSearchQuery)}"
+                    placeholder="${escapeHtml(isEn ? 'Search #number or keyword...' : 'Tìm số câu (#12) hoặc từ khóa...')}"
+                    autocomplete="off"
+                  >
+                  <button type="button" class="quiz-rail-search-clear" id="quiz-rail-search-clear" ${railSearchQuery ? '' : 'hidden'} aria-label="Clear search">×</button>
                 </div>
 
-                <div class="quiz-add-picker">
-                  <span class="quiz-rail-head">${escapeHtml(t('quizAddQuestion'))}</span>
-                  <div class="quiz-add-grid">
-                    ${QUIZ_TYPE_META.map(
-                      (tp) => `
-                      <button type="button" class="quiz-add-type-btn" data-add-qtype="${tp.id}">
-                        <span class="quiz-type-badge">${escapeHtml(tp.code)}</span>
-                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(isEn ? tp.labelEn : tp.labelVi)}</span>
-                      </button>`
-                    ).join('')}
-                  </div>
+                ${renderQuizTypeDropdown('add')}
+
+                <div class="quiz-q-list" id="quiz-q-list">
+                  ${renderQuestionRailItemsHtml(questions, safeIdx)}
                 </div>
               `
           }
@@ -767,43 +875,56 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
               ? `<div class="quiz-hint-line">${escapeHtml(t('quizNoQuestions'))}</div>`
               : `
                 <div class="quiz-form-header">
-                  <div class="quiz-type-pills" role="group" aria-label="${escapeHtml(t('quizFieldType'))}">
-                    ${QUIZ_TYPE_META.map(
-                      (tp) => `
-                      <button type="button" class="quiz-type-pill-btn ${q.type === tp.id ? 'is-active' : ''}" data-change-qtype="${tp.id}">
-                        ${escapeHtml(tp.code)} · ${escapeHtml(getLang() === 'en' ? tp.labelEn : tp.labelVi)}
-                      </button>`
-                    ).join('')}
+                  <div class="quiz-current-question">
+                    <h2>${escapeHtml(editorLabel('Question', 'Câu hỏi'))} #${String(safeIdx + 1).padStart(2, '0')}</h2>
+                    ${renderQuizTypeDropdown('change', q.type)}
                   </div>
-                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;">
+                  <label class="quiz-points-field">
                     <span>${escapeHtml(t('quizFieldPoints'))}</span>
-                    <input type="number" min="0" max="100" step="0.5" class="quiz-input" id="quiz-q-points" value="${Number(q.points) ?? 1}" style="width:74px;padding:6px 8px;">
+                    <input type="number" min="0" max="100" step="0.5" class="quiz-input" id="quiz-q-points" value="${Number(q.points) || 0}">
                   </label>
                 </div>
 
                 <div class="quiz-warn-box" id="quiz-editor-warn-box" ${warns.length === 0 ? 'hidden' : ''}>
-                  <ul>${warns.map((w) => `<li>${escapeHtml(t(w))}</li>`).join('')}</ul>
+                  <ul>${warns.map((w) => `<li>${escapeHtml(editorWarning(w))}</li>`).join('')}</ul>
                 </div>
 
-                <label class="quiz-field">
-                  <div class="quiz-field-row">
-                    <span class="quiz-field-label">${escapeHtml(t('quizFieldInstruction'))}</span>
-                    <button type="button" class="quiz-mini-btn" data-edit-action="reset-instr">${escapeHtml(t('quizUseDefaultInstr'))}</button>
+                <section class="quiz-editor-section" aria-labelledby="quiz-prompt-heading">
+                  <h3 id="quiz-prompt-heading">${escapeHtml(editorLabel('Prompt', 'Nội dung câu hỏi'))}</h3>
+                  <div class="quiz-field">
+                    <div class="quiz-field-row" style="justify-content:flex-end;">
+                      <button type="button" class="quiz-text-action" data-edit-action="reset-instr">${escapeHtml(t('quizUseDefaultInstr'))}</button>
+                    </div>
+                    <input type="text" class="quiz-input" id="quiz-q-instruction" value="${escapeHtml(q.instruction || '')}" aria-label="${escapeHtml(t('quizFieldInstruction'))}" placeholder="${escapeHtml(t('quizFieldInstruction'))}">
                   </div>
-                  <input type="text" class="quiz-input" id="quiz-q-instruction" value="${escapeHtml(q.instruction || '')}" placeholder="${escapeHtml(t('quizFieldInstructionPh'))}">
-                </label>
 
-                <label class="quiz-field">
-                  <span class="quiz-field-label">${escapeHtml(t('quizFieldPrompt'))}</span>
-                  <textarea class="quiz-textarea" id="quiz-q-prompt" rows="3" placeholder="${escapeHtml(t('quizFieldPromptPh'))}">${escapeHtml(q.questionText || '')}</textarea>
-                </label>
+                  <div class="quiz-field">
+                    ${blankPlan ? `<div class="quiz-field-row" style="justify-content:flex-end;">
+                      <button type="button" class="quiz-text-action" data-edit-action="insert-blank" ${blankPlan.nextLabel ? '' : 'disabled'}>${escapeHtml(insertBlankLabel(blankPlan))}</button>
+                    </div>` : ''}
+                    <textarea class="quiz-textarea" id="quiz-q-prompt" rows="3" aria-label="${escapeHtml(t('quizFieldPrompt'))}" placeholder="${escapeHtml(t('quizFieldPrompt'))}">${escapeHtml(q.questionText || '')}</textarea>
+                    ${q.type === 'fill_blank' ? `<span class="quiz-hint-line">${escapeHtml(editorLabel('Use [1], [2]… where learners should fill in an answer.', 'Đặt [1], [2]… vào chỗ học viên cần điền đáp án.'))}</span>` : ''}
+                  </div>
+                </section>
 
-                ${renderTypeEditorSection(q)}
+                <section class="quiz-editor-section" aria-labelledby="quiz-answers-heading">
+                  ${q.type === 'mcq_single' ? `
+                    <div class="quiz-field-row" style="flex-wrap:wrap;">
+                      <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;">
+                        <h3 id="quiz-answers-heading">${escapeHtml(editorLabel('Answers', 'Đáp án'))}</h3>
+                        <span class="quiz-hint-line">- ${escapeHtml(editorLabel('Mark the correct option.', 'Chọn một đáp án đúng.'))}</span>
+                      </div>
+                      <button type="button" class="quiz-text-action" data-edit-action="add-option">${escapeHtml(t('quizAddOption'))}</button>
+                    </div>
+                  ` : `<h3 id="quiz-answers-heading">${escapeHtml(editorLabel('Answers', 'Đáp án'))}</h3>`}
+                  ${renderTypeEditorSection(q)}
+                </section>
 
-                <label class="quiz-field">
-                  <span class="quiz-field-label">${escapeHtml(t('quizFieldGeneralExpl'))}</span>
-                  <textarea class="quiz-textarea" id="quiz-q-general-expl" rows="3" placeholder="${escapeHtml(t('quizFieldGeneralExplPh'))}">${escapeHtml(q.generalExplanation || '')}</textarea>
-                </label>
+                <section class="quiz-editor-section" aria-labelledby="quiz-feedback-heading">
+                  <h3 id="quiz-feedback-heading">${escapeHtml(editorLabel('Feedback', 'Giải thích'))}</h3>
+                  ${renderTypeFeedback(q)}
+                  <textarea class="quiz-textarea" id="quiz-q-general-expl" rows="3" aria-label="${escapeHtml(t('quizFieldGeneralExpl'))}" placeholder="${escapeHtml(t('quizFieldGeneralExpl'))}">${escapeHtml(q.generalExplanation || '')}</textarea>
+                </section>
               `
           }
         </main>
@@ -812,41 +933,16 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
   }
 
   function renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes) {
-    const raw = String(q.questionText || '');
-    const blanks = Array.isArray(q.blanks) ? q.blanks : [];
-    let autoIdx = 0;
-    const usedBlankIds = new Set();
-
-    const tokens = raw.split(/(\[\d+\]|_{3,})/g);
-    const renderedParts = tokens.map((part) => {
-      const mNum = part.match(/^\[(\d+)\]$/);
-      if (mNum) {
-        const labelStr = mNum[1];
-        const bObj = blanks.find((b) => String(b.label) === labelStr) || blanks[Number(labelStr) - 1];
-        if (!bObj) return escapeHtml(part);
-        usedBlankIds.add(bObj.id);
-        const val = String((respMap && respMap[bObj.id]) || '');
-        const bOk = evalRes?.details?.blankResults?.[bObj.id];
-        const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
-        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-qid="${escapeHtml(q.id)}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
-      }
-      if (/^_{3,}$/.test(part)) {
-        const bObj = blanks[autoIdx++];
-        if (!bObj) return escapeHtml(part);
-        usedBlankIds.add(bObj.id);
-        const val = String((respMap && respMap[bObj.id]) || '');
-        const bOk = evalRes?.details?.blankResults?.[bObj.id];
-        const cls = isChecked ? (bOk ? 'is-correct' : 'is-incorrect') : '';
-        return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-qid="${escapeHtml(q.id)}" data-prev-blank="${escapeHtml(bObj.id)}" value="${escapeHtml(val)}" placeholder="[${escapeHtml(bObj.label)}]" ${isChecked ? 'disabled' : ''}>`;
-      }
-      return escapeHtml(part);
-    });
-
-    const extraBlanks = blanks.filter((b) => !usedBlankIds.has(b.id));
-    return {
-      inlineHtml: renderedParts.join(''),
-      extraBlanks
-    };
+    const plan = planQuizBlanks(q);
+    const inlineHtml = plan.chunks.map((part, i) => {
+      const blank = plan.slotsByChunk.get(i);
+      if (!blank) return escapeHtml(part);
+      const val = String((respMap && respMap[blank.id]) || '');
+      const ok = evalRes?.details?.blankResults?.[blank.id];
+      const cls = isChecked && !evalRes?.details?.invalidBlankSetup ? (ok ? 'is-correct' : 'is-incorrect') : '';
+      return `<input type="text" class="quiz-inline-blank ${cls}" data-prev-qid="${escapeHtml(q.id)}" data-prev-blank="${escapeHtml(blank.id)}" value="${escapeHtml(val)}" aria-label="Blank ${escapeHtml(blank.label)}" ${isChecked ? 'disabled' : ''}>`;
+    }).join('');
+    return { inlineHtml, extraBlanks: plan.tracked ? [] : plan.active, plan };
   }
 
   function renderQuestionBodyHtml(q, { isChecked, evalRes, batchMode = false }) {
@@ -952,10 +1048,11 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
 
     if (q.type === 'fill_blank') {
       const respMap = response && typeof response === 'object' ? response : {};
-      const { inlineHtml, extraBlanks } = renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes);
-      const blanksWithDetails = (q.blanks || []).filter(() => !batchMode && isChecked);
+      const { inlineHtml, extraBlanks, plan } = renderFillBlankInlinePrompt(q, respMap, isChecked, evalRes);
+      const blanksWithDetails = !batchMode && isChecked && !plan.invalid && !plan.overflow ? plan.active : [];
       return `
         <div class="quiz-prompt-display">${inlineHtml}</div>
+        ${plan.invalid || plan.overflow ? `<p class="quiz-hint-line" role="status">${escapeHtml(editorWarning(plan.invalid ? 'quizWarnBlankMarkerRange' : 'quizWarnTooManyBlanks'))}</p>` : ''}
         ${
           extraBlanks.length > 0
             ? `<div class="quiz-preview-options">
@@ -1104,7 +1201,8 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         );
       });
     } else if (q.type === 'fill_blank') {
-      (q.blanks || []).forEach((bObj) => {
+      const plan = planQuizBlanks(q);
+      (plan.invalid || plan.overflow ? [] : plan.active).forEach((bObj) => {
         const ok = evalRes?.details?.blankResults?.[bObj.id];
         details.push(
           `<div class="quiz-acc-row ${ok ? 'is-correct' : 'is-wrong'}">
@@ -1263,21 +1361,24 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
 
       return `
         <div class="quiz-preview-wrap is-batch">
-          <div class="quiz-progress-bar">
+          <div class="quiz-progress-bar is-batch-nav">
+            <div class="quiz-preview-top-row">
+              <span class="quiz-count-chip" style="border-left:0;">Batch ${safeBIdx + 1} / ${batches.length}</span>
+              ${layoutSwitchHtml}
+            </div>
             <div class="quiz-batch-nav-pills">
               ${batches
                 .map((bItem, bIdx) => {
                   const done = checkedBatchIds.has(bItem.id) || bItem.questions.every((x) => checkedByQid.has(x.id));
                   return `
                     <button type="button" class="quiz-batch-nav-pill ${bIdx === safeBIdx ? 'is-current' : ''} ${done ? 'is-checked' : ''}" data-prev-batch="${bIdx}">
-                      <span>Batch ${bIdx + 1}: ${escapeHtml(bItem.title)}</span>
+                      <span class="quiz-batch-nav-label">Batch ${bIdx + 1}: ${escapeHtml(bItem.title)}</span>
                       <small>${bItem.questions.length}</small>
                     </button>
                   `;
                 })
                 .join('')}
             </div>
-            ${layoutSwitchHtml}
           </div>
 
           <section class="quiz-batch-paper">
@@ -1738,79 +1839,113 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       });
     }
 
-    rootEl.querySelectorAll('.quiz-q-item').forEach((card) => {
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('button')) return;
-        const idx = Number(card.dataset.qIdx);
-        if (Number.isInteger(idx) && idx !== selectedIdx) {
-          selectedIdx = idx;
+    const bindQuestionListItemEvents = () => {
+      rootEl.querySelectorAll('[data-select-q]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const idx = Number(button.dataset.selectQ);
+          if (Number.isInteger(idx) && idx !== selectedIdx) {
+            selectedIdx = idx;
+            render();
+            rootEl.querySelector(`[data-select-q="${idx}"]`)?.focus({ preventScroll: true });
+          }
+        });
+      });
+
+      rootEl.querySelectorAll('[data-q-move]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.idx);
+          const dir = Number(btn.dataset.qMove);
+          const target = idx + dir;
+          if (target < 0 || target >= questions.length) return;
+          const [item] = questions.splice(idx, 1);
+          questions.splice(target, 0, item);
+          selectedIdx = target;
+          scheduleSave();
           render();
-        }
+        });
       });
+
+      rootEl.querySelectorAll('[data-q-dup]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.qDup);
+          const src = questions[idx];
+          if (!src) return;
+          const copy = JSON.parse(JSON.stringify(src));
+          copy.id = `q-${Date.now().toString(36)}`;
+          questions.splice(idx + 1, 0, copy);
+          selectedIdx = idx + 1;
+          scheduleSave();
+          render();
+        });
+      });
+
+      rootEl.querySelectorAll('[data-q-del]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.dataset.qDel);
+          questions.splice(idx, 1);
+          if (selectedIdx >= questions.length) selectedIdx = Math.max(0, questions.length - 1);
+          scheduleSave();
+          render();
+        });
+      });
+    };
+
+    bindQuestionListItemEvents();
+
+    const railSearchInput = rootEl.querySelector('#quiz-rail-search');
+    const railSearchClear = rootEl.querySelector('#quiz-rail-search-clear');
+    const railQList = rootEl.querySelector('#quiz-q-list');
+    railSearchInput?.addEventListener('input', () => {
+      railSearchQuery = railSearchInput.value;
+      if (railSearchClear) railSearchClear.hidden = !railSearchQuery;
+      if (railQList) {
+        railQList.innerHTML = renderQuestionRailItemsHtml(questions, selectedIdx);
+        railQList.scrollTop = 0;
+        bindQuestionListItemEvents();
+      }
+    });
+    railSearchClear?.addEventListener('click', () => {
+      railSearchQuery = '';
+      if (railSearchInput) railSearchInput.value = '';
+      railSearchClear.hidden = true;
+      if (railQList) {
+        railQList.innerHTML = renderQuestionRailItemsHtml(questions, selectedIdx);
+        bindQuestionListItemEvents();
+      }
+      railSearchInput?.focus();
     });
 
-    rootEl.querySelectorAll('[data-q-move]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = Number(btn.dataset.idx);
-        const dir = Number(btn.dataset.qMove);
-        const target = idx + dir;
-        if (target < 0 || target >= questions.length) return;
-        const [item] = questions.splice(idx, 1);
-        questions.splice(target, 0, item);
-        selectedIdx = target;
-        scheduleSave();
-        render();
-      });
-    });
-
-    rootEl.querySelectorAll('[data-q-dup]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = Number(btn.dataset.qDup);
-        const src = questions[idx];
-        if (!src) return;
-        const copy = JSON.parse(JSON.stringify(src));
-        copy.id = `q-${Date.now().toString(36)}`;
-        questions.splice(idx + 1, 0, copy);
-        selectedIdx = idx + 1;
-        scheduleSave();
-        render();
-      });
-    });
-
-    rootEl.querySelectorAll('[data-q-del]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const idx = Number(btn.dataset.qDel);
-        questions.splice(idx, 1);
-        if (selectedIdx >= questions.length) selectedIdx = Math.max(0, questions.length - 1);
-        scheduleSave();
-        render();
-      });
-    });
-
-    rootEl.querySelectorAll('[data-add-qtype]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextQ = createEmptyQuestion(btn.dataset.addQtype, getLang());
-        questions.push(nextQ);
+    bindDkDropdowns(rootEl, (pickerId, nextType) => {
+      if (!QUIZ_TYPE_BY_ID[nextType]) return false;
+      if (pickerId === 'quiz-add-type') {
+        questions.push(createEmptyQuestion(nextType, getLang()));
         selectedIdx = questions.length - 1;
+        railSearchQuery = '';
         scheduleSave();
         render();
-      });
+        rootEl.querySelector('#quiz-q-prompt')?.focus({ preventScroll: true });
+        return true;
+      }
+      if (pickerId !== 'quiz-change-type' || !q) return false;
+      if (nextType === q.type) return true;
+      const converted = convertQuestionType(q, nextType, getLang());
+      if (Number.isFinite(q.points)) converted.points = q.points;
+      if (Number.isFinite(q.timeLimitSec)) converted.timeLimitSec = q.timeLimitSec;
+      if (wouldDiscardQuizAnswer(q, converted) && !window.confirm(editorLabel(
+        'Changing the question type will change or remove existing answers or scoring options. Continue?',
+        'Đổi dạng câu hỏi sẽ thay đổi hoặc xóa đáp án hoặc thiết lập chấm điểm hiện tại. Bạn muốn tiếp tục?'
+      ))) return false;
+      questions[selectedIdx] = converted;
+      scheduleSave();
+      render();
+      rootEl.querySelector('[data-dd-trigger="quiz-change-type"]')?.focus({ preventScroll: true });
+      return true;
     });
 
     if (!q) return;
-
-    rootEl.querySelectorAll('[data-change-qtype]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextType = btn.dataset.changeQtype;
-        if (nextType === q.type) return;
-        questions[selectedIdx] = convertQuestionType(q, nextType, getLang());
-        scheduleSave();
-        render();
-      });
-    });
 
     rootEl.querySelector('#quiz-q-points')?.addEventListener('input', (e) => {
       q.points = Math.max(0, Number(e.target.value) || 0);
@@ -1826,10 +1961,36 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       q.instruction = e.target.value;
       scheduleSave();
     });
-    rootEl.querySelector('#quiz-q-prompt')?.addEventListener('input', (e) => {
-      q.questionText = e.target.value;
+    const promptInput = rootEl.querySelector('#quiz-q-prompt');
+    const blankHost = rootEl.querySelector('.quiz-blanks-host');
+    const insertBlank = rootEl.querySelector('[data-edit-action="insert-blank"]');
+    let promptWasFocused = false;
+    let composingPrompt = false;
+    const slotSignature = (plan) => JSON.stringify([plan.active.map((b) => b.id), plan.retained.length]);
+    let blankSignature = q.type === 'fill_blank' ? slotSignature(planQuizBlanks(q)) : '';
+    function updatePrompt() {
+      if (!promptInput) return;
+      q.questionText = promptInput.value;
+      if (blankHost) {
+        const plan = syncQuizBlankSlots(q);
+        const nextSignature = slotSignature(plan);
+        if (nextSignature !== blankSignature) {
+          blankHost.innerHTML = renderBlankAnswerRows(plan);
+          blankSignature = nextSignature;
+        }
+        if (insertBlank) {
+          insertBlank.disabled = !plan.nextLabel;
+          insertBlank.textContent = insertBlankLabel(plan);
+        }
+      }
       syncRailItemSnippet(selectedIdx);
       scheduleSave();
+    }
+    promptInput?.addEventListener('focus', () => { promptWasFocused = true; });
+    promptInput?.addEventListener('compositionstart', () => { composingPrompt = true; });
+    promptInput?.addEventListener('compositionend', () => { composingPrompt = false; updatePrompt(); });
+    promptInput?.addEventListener('input', (e) => {
+      if (!e.isComposing && !composingPrompt) updatePrompt();
     });
     rootEl.querySelector('#quiz-q-general-expl')?.addEventListener('input', (e) => {
       q.generalExplanation = e.target.value;
@@ -1896,6 +2057,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       inp.addEventListener('input', () => {
         const idx = Number(inp.dataset.matchAText);
         q.matching.columnA[idx].text = inp.value;
+        for (const label of rootEl.querySelectorAll(`[data-match-left-label="${idx}"]`)) label.textContent = matchLeftLabel(idx, inp.value);
         syncRailItemSnippet(selectedIdx);
         scheduleSave();
       });
@@ -1904,6 +2066,7 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       inp.addEventListener('input', () => {
         const idx = Number(inp.dataset.matchBText);
         q.matching.columnB[idx].text = inp.value;
+        for (const option of rootEl.querySelectorAll(`[data-match-right-label="${idx}"]`)) option.textContent = matchRightLabel(idx, inp.value);
         syncRailItemSnippet(selectedIdx);
         scheduleSave();
       });
@@ -1964,68 +2127,40 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
       });
     });
 
-    // Fill blank
-    rootEl.querySelector('[data-edit-action="insert-blank"]')?.addEventListener('click', () => {
-      const nextNum = q.blanks.length + 1;
-      q.blanks.push({
-        id: `blk-${Date.now().toString(36)}`,
-        label: String(nextNum),
-        acceptedAnswers: [''],
-        caseSensitive: false,
-        explanation: ''
-      });
-      q.questionText = `${q.questionText ? `${q.questionText} ` : ''}[${nextNum}]`;
+    // The prompt owns numbered slots. The answer pane updates in place so
+    // typing or pasting markers never interrupts the caret or an IME session.
+    insertBlank?.addEventListener('click', () => {
+      const { nextLabel } = planQuizBlanks(q);
+      if (!nextLabel || !promptInput) return;
+      const end = promptInput.value.length;
+      const start = promptWasFocused ? promptInput.selectionStart : end;
+      const stop = promptWasFocused ? promptInput.selectionEnd : end;
+      const gap = !promptWasFocused && end && !/\s$/.test(promptInput.value) ? ' ' : '';
+      promptInput.setRangeText(`${gap}[${nextLabel}]`, start, stop, 'end');
+      promptInput.focus({ preventScroll: true });
+      updatePrompt();
+    });
+    blankHost?.addEventListener('input', (e) => {
+      const { blankAccepted, blankExpl } = e.target.dataset;
+      if (!blankAccepted && !blankExpl) return;
+      const active = planQuizBlanks(q).active.find((blank) => blank.id === (blankAccepted || blankExpl));
+      if (!active) return;
+      // Imported numbered prompts can show a virtual row without saving on
+      // read. Materialise that row only when the user edits the answer.
+      const blank = syncQuizBlankSlots(q).active.find((slot) => slot.id === active.id);
+      if (!blank) return;
+      if (blankAccepted) blank.acceptedAnswers = e.target.value.split(/[;|]+/).map((s) => s.trim()).filter(Boolean);
+      else blank.explanation = e.target.value;
+      syncRailItemSnippet(selectedIdx);
       scheduleSave();
-      render();
     });
-    rootEl.querySelector('[data-edit-action="add-blank"]')?.addEventListener('click', () => {
-      const nextNum = q.blanks.length + 1;
-      q.blanks.push({
-        id: `blk-${Date.now().toString(36)}`,
-        label: String(nextNum),
-        acceptedAnswers: [''],
-        caseSensitive: false,
-        explanation: ''
-      });
+    blankHost?.addEventListener('change', (e) => {
+      const { blankCase } = e.target.dataset;
+      if (!blankCase) return;
+      const blank = syncQuizBlankSlots(q).active.find((slot) => slot.id === blankCase);
+      if (!blank) return;
+      blank.caseSensitive = e.target.checked;
       scheduleSave();
-      render();
-    });
-    rootEl.querySelectorAll('[data-edit-action="remove-blank"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.idx);
-        if (q.blanks.length <= 1) return;
-        q.blanks.splice(idx, 1);
-        q.blanks.forEach((b, i) => {
-          b.label = String(i + 1);
-        });
-        scheduleSave();
-        render();
-      });
-    });
-    rootEl.querySelectorAll('[data-blank-accepted]').forEach((inp) => {
-      inp.addEventListener('input', () => {
-        const idx = Number(inp.dataset.blankAccepted);
-        q.blanks[idx].acceptedAnswers = inp.value
-          .split(/[;|]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        syncRailItemSnippet(selectedIdx);
-        scheduleSave();
-      });
-    });
-    rootEl.querySelectorAll('[data-blank-case]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const idx = Number(inp.dataset.blankCase);
-        q.blanks[idx].caseSensitive = inp.checked;
-        scheduleSave();
-      });
-    });
-    rootEl.querySelectorAll('[data-blank-expl]').forEach((inp) => {
-      inp.addEventListener('input', () => {
-        const idx = Number(inp.dataset.blankExpl);
-        q.blanks[idx].explanation = inp.value;
-        scheduleSave();
-      });
     });
 
     // Short Answer
@@ -2163,6 +2298,10 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
         const map = prev && typeof prev === 'object' ? { ...prev } : {};
         map[inp.dataset.prevBlank] = inp.value;
         responsesByQid.set(targetQ.id, map);
+        const peerSelector = `[data-prev-qid="${CSS.escape(targetQ.id)}"][data-prev-blank="${CSS.escape(inp.dataset.prevBlank)}"]`;
+        rootEl.querySelectorAll(peerSelector).forEach((peer) => {
+          if (peer !== inp) peer.value = inp.value;
+        });
       });
     });
 
@@ -2390,7 +2529,28 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
     bindTopbarAndWorkspaceEvents();
   }
 
+  function closeOtherEditorDisclosures(target) {
+    if (mode !== 'editor') return;
+    rootEl.querySelectorAll('[data-quiz-disclosure][open]').forEach((menu) => {
+      if (!menu.contains(target)) menu.open = false;
+    });
+  }
+
+  function onEditorClickAway(e) {
+    closeOtherEditorDisclosures(e.target);
+    if (mode === 'editor') closeDkDropdownsOutside(rootEl, e);
+  }
+
   function handleKeydown(e) {
+    if (e.key === 'Escape' && mode === 'editor' && !guideOpen) {
+      const menu = document.activeElement?.closest?.('[data-quiz-disclosure][open]');
+      if (menu && rootEl.contains(menu)) {
+        e.preventDefault();
+        menu.open = false;
+        menu.querySelector('summary')?.focus({ preventScroll: true });
+        return;
+      }
+    }
     if (e.key === 'Escape' && guideOpen) {
       guideOpen = false;
       render();
@@ -2415,6 +2575,8 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
   }
 
   render();
+  document.addEventListener('click', onEditorClickAway);
+  document.addEventListener('focusin', onEditorClickAway);
   window.addEventListener('keydown', handleKeydown);
   const unsubLang = onLangChange(() => {
     if (!destroyed) render();
@@ -2476,6 +2638,8 @@ export function mountQuizPresenter(rootEl, slug, { onBackToLauncher, apolloCopil
   return function unmountQuizPresenter() {
     destroyed = true;
     if (saveTimer) clearTimeout(saveTimer);
+    document.removeEventListener('click', onEditorClickAway);
+    document.removeEventListener('focusin', onEditorClickAway);
     window.removeEventListener('keydown', handleKeydown);
     unsubLang();
   };

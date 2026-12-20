@@ -12,6 +12,10 @@ import { t } from '../lib/i18n.js';
 // Session-scoped per-slide / per-page multi-note store (preserves exact open/docked state per page; clears when localhost closes)
 const SESSION_NOTES_BY_SCOPE = new Map(); // scopeKey -> { nextSeq: number, notes: Array<Note> }
 
+export function clearPresentationNotes(id) {
+  for(const key of SESSION_NOTES_BY_SCOPE.keys()) if(key.startsWith("pdf:"+id+":")||key.startsWith("doc:"+id+":")) SESSION_NOTES_BY_SCOPE.delete(key);
+}
+
 function getScopeBucket(scopeKey) {
   const key = String(scopeKey || 'default');
   if (!SESSION_NOTES_BY_SCOPE.has(key)) {
