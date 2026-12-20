@@ -71,9 +71,21 @@ Teacher-Space isolates credentials, personal emails, and classroom records from 
 
 ## Quick Start
 
+### Windows: Full Setup (including Mail)
+
+The [Windows installer](scripts/install-windows.ps1) installs the verified v2.1.0 release per user. Paste this line into PowerShell to download the pinned installer, verify its SHA-256, and run it under your existing PowerShell policy:
+
+```powershell
+$installer = Join-Path $env:TEMP ('teacher-space-install-' + [guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/trungo0512/teacher-space/5bab829078960f9b9fb4b907e93b26fbcaadad9f/scripts/install-windows.ps1' -OutFile $installer; if ((Get-FileHash -LiteralPath $installer).Hash -ne '6ea3e5a3fe43fd71a7e063cf80827616e67f8e0ff5d73c8e3f41f3c8777968ac') { throw 'Installer checksum mismatch' }; & $installer
+```
+
+- It keeps compatible Node and working dependencies. For an older WinGet-managed Node LTS, it offers an in-place upgrade. If no compatible system version is available, it can use a private portable Node 24 runtime without changing global PATH.
+- The installer preserves existing Teacher Space installs and their data. To reopen, run `Start-Full-Windows.cmd` in `%LOCALAPPDATA%\Programs\Teacher Space\2.1.0`. Mail libraries are installed; connect your own mailbox in **Settings → Mail**. Whiteboard is included; Ollama and LibreOffice are optional.
+- If your organization's PowerShell policy blocks it, follow that policy or use the manual steps below. The installer does not change execution policy.
+
 ### Option 1: One-Click Start (Zero Install, Prebuilt)
 
-1. Install **[Node.js LTS](https://nodejs.org/)** (v18 or newer, one-time install).
+1. Install **[Node.js LTS](https://nodejs.org/)** (Node 24 LTS recommended).
 2. Click **[Download the latest Teacher Space ZIP](https://github.com/trungo0512/teacher-space/releases/latest/download/teacher-space.zip)**, then extract it anywhere on your computer.
 3. Double-click **`Start-Windows.bat`** (Windows) or **`Start-Mac.command`** (macOS), or run:
 
@@ -86,7 +98,7 @@ node server/prodServer.js
 
 ### Option 2: Full Developer / Mail Setup (`npm install`)
 
-Requires **Node.js >= 18**. Running `npm install` enables the built-in IMAP/SMTP Mail client (`imapflow`, `mailparser`, `nodemailer`) and lets you modify or rebuild `src/`:
+Use **Node 24 LTS** (or Node 22.13+ from the v22 line). Running `npm install` enables the built-in IMAP/SMTP Mail client (`imapflow`, `mailparser`, `nodemailer`) and lets you modify or rebuild `src/`:
 
 ```bash
 git clone https://github.com/trungo0512/teacher-space.git
