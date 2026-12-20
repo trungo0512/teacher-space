@@ -1,6 +1,6 @@
 # DK Teacher Space
 
-A local-first desktop workspace for teachers. Run slide decks, interactive quizzes, A4 notes, whiteboards, class rosters, calendar, mail, and AI assistance on your own computer, with no subscriptions or cloud lock-in.
+A local-first desktop app for teachers. Keep your lessons, notes, quizzes, and class records on your own computer, with built-in presentation tools and optional AI support, without subscriptions or cloud lock-in.
 
 [![License: Non-Commercial](https://img.shields.io/badge/License-Non--Commercial-red.svg)](LICENSE)
 [![Built with Vite](https://img.shields.io/badge/Vite-6.x-646CFF.svg)](https://vite.dev/)
@@ -18,7 +18,7 @@ Download the latest installer from **[GitHub Releases](https://github.com/trungo
 - **Windows:** `DK.Teacher.Space_*_x64-setup.exe`
 - **macOS (Apple Silicon):** `DK.Teacher.Space_*_aarch64.dmg`
 
-Install once and launch like any regular app. No Node.js, Git, or terminal commands are needed. Your lessons, notes, and quizzes live in `Documents/DKTeacherSpace`, and future updates install inside the app automatically.
+Install it once and open it like any regular app; you do not need Node.js or a terminal. Your files are stored in `Documents/DKTeacherSpace`, and updates install inside the app automatically.
 
 > **First-time OS security prompt:** Because this open-source app is not yet signed with a paid developer certificate, your operating system will warn you the first time you open the installer:
 > - **Windows:** Click **More info** -> **Run anyway**.
@@ -46,14 +46,14 @@ Or hand this repo to a local coding agent (**Antigravity, Claude Code, Cursor, C
 
 ## What's Included
 
-- **Slides & Documents:** Present 16:9 lesson decks, PDFs, Word (`.docx`, `.doc`), and PowerPoint (`.pptx`) files with pen, laser, highlighter, and spotlight tools.
-- **Interactive Quizzes:** Run single-question or paper-exam batch quizzes with instant grading and per-option explanations.
-- **A4 Notes:** Write handouts and lesson plans with tables and KaTeX math, import `.docx` files, and export to PDF or PNG.
-- **Whiteboard:** Infinite Excalidraw canvas with math formulas, 3D solid geometry, function graphs, and charts.
-- **Classes & Calendar:** Track attendance, homework, and tuition by class, alongside a local agenda with optional read-only Google Calendar sync.
-- **Mail:** Connect up to two IMAP/SMTP mailboxes with AI draft help and required confirmation before sending.
-- **AI Assistant (Apollo):** Works with Gemini, OpenAI, Claude, or local models via Ollama (started automatically when installed).
-- **Languages & Themes:** English by default with a 1-click Vietnamese toggle and 5 light/dark color palettes.
+- **Slides & Documents:** Present 16:9 lesson decks alongside PDFs, Word files (`.docx`, `.doc`), and PowerPoint decks (`.pptx`). Built-in pen, laser, highlighter, and spotlight tools stay available during class.
+- **Quizzes:** Run single-question checks or group questions into a paper-exam view, with instant grading and per-option explanations.
+- **A4 Notes:** Draft handouts and lesson plans with tables and KaTeX math. Import `.docx` files directly and export finished pages to PDF or PNG.
+- **Whiteboard:** An infinite Excalidraw board with math formulas, 3D geometry shapes, function graphs, and charts.
+- **Classes & Calendar:** Track attendance, homework, and tuition by class. The local agenda also supports optional read-only Google Calendar sync.
+- **Mail:** Connect up to two IMAP/SMTP accounts with AI drafting help. The app always asks for confirmation before sending an email.
+- **Apollo AI Assistant:** Connect Gemini, OpenAI, or Claude with your own API key, or run local models through Ollama (started automatically when installed).
+- **Languages & Themes:** Starts in English with a 1-click switch to Vietnamese and 5 light/dark color palettes.
 
 <p>
   <img src="docs/screenshots/quiz-batch.png" alt="Quiz Batch View" width="49%" />
@@ -82,7 +82,7 @@ Or hand this repo to a local coding agent (**Antigravity, Claude Code, Cursor, C
 
 ## Optional Add-Ons
 
-Everything works out of the box. Install these only if you need them:
+Core features run without extra software. Install these only if you need them:
 
 | Tool | What it adds | Where to get it |
 |---|---|---|
