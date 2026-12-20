@@ -1,5 +1,5 @@
 /**
- * Shared Tasks & Reminders Store (Teacher Space)
+ * Shared Tasks & Reminders Store (Du Kich Teacher Space)
  * Synced across Dashboard Quick To-Do, Tasks & Planner folder, and Word Notes checklists.
  */
 

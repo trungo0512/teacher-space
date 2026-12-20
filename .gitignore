@@ -2,6 +2,11 @@
 node_modules/
 dist/
 
+# Desktop packaging & release outputs
+release-out/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+
 # Local user data, secrets & API key vaults
 data/
 local.paths.json

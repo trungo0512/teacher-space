@@ -1,5 +1,5 @@
-import logoLightUrl from '../../assets/images/logo-light.svg';
-import logoDarkUrl from '../../assets/images/logo-dark.svg';
+import logoLightUrl from '../../assets/images/logo-light.png';
+import logoDarkUrl from '../../assets/images/logo-dark.png';
 
 export const THEMES = [
   {

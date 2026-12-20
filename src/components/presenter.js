@@ -357,7 +357,7 @@ export function mountPresenter(rootEl, deck, { onBackToLauncher, apolloCopilot =
             </div>
             <div class="slide-header-right">
               <span class="slide-header-chapter">${escapeHtml(chapter)} · ${pad2(currentIndex)} / ${pad2(total)}</span>
-              <img class="slide-brand-logo" id="slide-brand-logo" src="${getLogoForTheme(activeTheme)}" alt="Teacher Space">
+              <img class="slide-brand-logo" id="slide-brand-logo" src="${getLogoForTheme(activeTheme)}" alt="IELTS Du Kích">
             </div>
           </header>
 

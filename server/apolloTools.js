@@ -583,7 +583,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       mutating: false,
       statusVi: 'Dang kiem tra chuyen can va bai tap ve nha...',
       statusEn: 'Checking attendance and homework logs...',
-      description: 'Read class attendance (on_time, late, absent) and homework completion (on_time, late, unsubmitted) summary and recent records.',
+      description: 'Read class attendance (on_time, late, absent) and homework completion (on_time, late, unsubmitted) summary and recent records. Leave classCode and studentName empty to scan ALL classes immediately; never ask the user for classCode when looking up records.',
       parameters: {
         type: 'object',
         properties: {
@@ -660,7 +660,7 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
       mutating: false,
       statusVi: 'Dang kiem tra tinh hinh hoc phi...',
       statusEn: 'Checking class tuition records...',
-      description: 'Read class tuition collection summary and student payment records filtered by class, student, or status (paid, unpaid, overdue, all).',
+      description: 'Read class tuition collection summary and student payment records filtered by class, student, or status (paid, unpaid, overdue, all). Leave classCode and studentName empty to scan ALL classes immediately; never ask the user for classCode when checking unpaid or overdue tuition.',
       parameters: {
         type: 'object',
         properties: {
@@ -1861,11 +1861,12 @@ export function createTeacherToolRegistry({ rootDir, apolloStore, mailService = 
     return { ok: true, args };
   };
 
-  const selectToolsForTurn = ({ message = '', mode = 'agent', activeContext = null } = {}) => {
-    const text = foldVietnamese(message);
+  const selectToolsForTurn = ({ message = '', recentContext = '', mode = 'agent', activeContext = null } = {}) => {
+    const text = foldVietnamese([recentContext, message].filter(Boolean).join(' '));
+    const currentText = foldVietnamese(message);
     const wantsRemember =
       /\b(nho giup|ghi nho|luu y nay|nho rang|tu nay|sau nay|luon luon|mac dinh|khong bao gio|quy tac|phong cach|uu tien|goi anh|goi em|goi toi|xung ho|remember|don't forget|from now on|always|never|prefer|call me|refer to)\b/i.test(
-        text
+        currentText
       );
 
     if (mode === 'chat') {

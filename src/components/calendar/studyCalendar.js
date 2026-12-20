@@ -42,7 +42,7 @@ export function mountStudyCalendar(rootEl, { onBackToLauncher, apolloCopilot = n
     unmountInnerView?.();
     unmountInnerView = null;
 
-    document.title = `${t('calTitle')} - Teacher Space`;
+    document.title = `${t('calTitle')} - Du Kich Teacher Space`;
     rootEl.innerHTML = `
       <div class="cal-shell">
         <header class="cal-header">

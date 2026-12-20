@@ -1,5 +1,5 @@
 /* =========================================================
-   Teacher Space - Calendar (Light & Dark Mode)
+   Du Kich Study Space - Calendar (Light & Dark Mode)
    ========================================================= */
 
 .cal-shell {
@@ -194,6 +194,10 @@ html[data-palette="4"] .cal-board-card {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
+}
+
+.cal-weekday-compact {
+  display: none;
 }
 
 .cal-day-cell {
@@ -468,6 +472,16 @@ html[data-palette="4"] .cal-hover-popover {
   min-width: 0;
 }
 
+.cal-layout.is-inline .cal-side-panel {
+  display: none;
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  .cal-layout.is-inline .cal-side-panel {
+    display: flex;
+  }
+}
+
 html[data-palette="3"] .cal-side-panel,
 html[data-palette="4"] .cal-side-panel {
   background: var(--paper-elevated);
@@ -630,7 +644,7 @@ html[data-palette="4"] .cal-event-foot {
   .cal-day-num {
     font-size: 13px;
   }
-  .cal-cell-item {
+  .cal-cell-items {
     display: none;
   }
 }
@@ -1340,8 +1354,86 @@ html[data-palette="4"] .cal-tag-editor {
 }
 
 @media (max-width: 560px) {
-  .cal-cls-grid2 {
-    grid-template-columns: 1fr;
+  .cal-board-card,
+  .cal-layout.is-inline .cal-board-card,
+  .cal-side-panel {
+    padding: 10px;
+    border-radius: 14px;
+    gap: 10px;
+  }
+  .cal-toolbar-nav,
+  .cal-side-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .cal-toolbar-pickers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .cal-toolbar-pickers .dk-dd {
+    min-width: 0;
+    width: 100%;
+  }
+  .cal-month-grid,
+  .cal-weekdays {
+    gap: 3px;
+  }
+  .cal-weekday-cell {
+    padding-inline: 0;
+    text-align: center;
+  }
+  .cal-weekday-full {
+    display: none;
+  }
+  .cal-weekday-compact {
+    display: inline;
+  }
+  .cal-day-cell,
+  .cal-layout.is-inline .cal-day-cell {
+    min-height: 48px;
+    padding: 4px 1px;
+    border-radius: 8px;
+  }
+  .cal-day-top {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+  }
+  .cal-modal-portal .cf-modal-backdrop {
+    padding: 10px;
+  }
+  .cal-modal-portal .cf-modal {
+    box-sizing: border-box;
+    max-height: calc(100dvh - 20px);
+    padding: 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cal-modal-topbar,
+  .cal-modal-foot,
+  .cal-kind-seg {
+    flex-wrap: wrap;
+  }
+  .cal-cls-grid2,
+  .cal-todo-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .cal-layout :is(.cal-day-cell, .cal-circle-btn, .cal-today-btn, .cal-add-btn, .cal-expand-btn,
+    .cal-gcal-btn, .cal-gcal-gear, .dk-dd-selected, .dk-dd-option),
+  .cal-modal-portal :is(.cal-kind-btn, .cal-circle-btn, .ctrl-btn, .cf-close-btn, .dk-dd-selected, .dk-dd-option) {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  .cal-layout :is(.cal-circle-btn, .cal-gcal-gear),
+  .cal-modal-portal :is(.cal-circle-btn, .cf-close-btn) {
+    min-width: 44px;
+  }
+  .cal-modal-portal :is(input:not([type="checkbox"], [type="radio"], [type="color"], .cal-title-input), textarea) {
+    font-size: 16px;
   }
 }
 

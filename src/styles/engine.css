@@ -9621,6 +9621,21 @@ body.mode-whiteboard {
   width: 280px;
 }
 
+.wb-dropup-menu > button.dropup-item {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.wb-dropup-menu > button.wb-session-action {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: normal;
+}
+
 .wb-dropup-new-btn {
   appearance: none;
   border: 1px solid var(--paper-border);
@@ -11411,7 +11426,11 @@ button.dash-widget-card:hover {
     left: 0;
     top: 0;
     z-index: 70;
-    width: 274px;
+    width: min(274px, 90vw);
+    height: 100dvh;
+    box-sizing: border-box;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
     transform: translateX(-100%);
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     box-shadow: 12px 0 36px rgba(0, 0, 0, 0.22);
@@ -11436,6 +11455,10 @@ button.dash-widget-card:hover {
 
   .dash-workspace {
     padding: 16px 16px 28px;
+  }
+
+  .dash-workspace:has(.dash-inline-cal-wrap, .dk-tasks-panel) :is([data-dw-section], .dash-pinned-band, .lib-shortcuts-ref) {
+    display: none;
   }
 }
 
@@ -18245,8 +18268,17 @@ html[data-palette="4"] .cls-time-dd-btn {
     padding-right: 14px;
   }
   .cls-filter-pop {
-    min-width: 300px;
-    right: -40px;
+    position: fixed;
+    inset: auto 14px max(14px, env(safe-area-inset-bottom));
+    min-width: 0;
+    max-width: none;
+    max-height: min(65dvh, 440px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cls-filter-row,
+  .cls-toolbar-right {
+    flex-wrap: wrap;
   }
   .cls-form-row-2 {
     flex-direction: column;
@@ -19631,11 +19663,118 @@ html[data-palette="4"] .dk-task-prio.is-medium {
 }
 
 @media (max-width: 560px) {
-  .dk-tasks-form-row1 {
+  .dk-tasks-form-main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dk-tasks-form-main > .dk-task-input {
+    grid-column: 1 / -1;
+  }
+  .dk-tasks-form-main > .dk-dd,
+  .dk-tasks-form-main > .dk-task-input,
+  .dk-tasks-form-main > .dk-task-dt {
+    min-width: 0;
+    width: 100%;
+  }
+  .dk-tasks-form .dk-task-submit-btn {
+    grid-column: 1 / -1;
+  }
+  .dk-task-row {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .dk-task-meta > * {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .cls-topbar {
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding-block: 8px;
+  }
+  .cls-brand-title {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .cls-topbar-right,
+  .cls-subtabs {
     flex-wrap: wrap;
   }
-  .dk-task-submit-btn {
+  .cls-tabs {
     width: 100%;
+    gap: 12px;
+    overflow-x: auto;
+  }
+  .cls-tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .cls-toolbar .cls-search-box {
+    width: 100%;
+  }
+  .cls-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
+  }
+  .cls-att-batch-cols .cls-att-ctl-grp {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .cls-drawer-backdrop {
+    padding: 10px;
+  }
+  .cls-drawer-panel {
+    width: 100%;
+    max-height: calc(100dvh - 20px);
+  }
+  .cls-drawer-head,
+  .cls-drawer-form {
+    padding-inline: 14px;
+  }
+  .cls-drawer-foot {
+    flex-wrap: wrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .dash-sidebar .dash-nav-btn,
+  .dash-menu-btn.dash-mobile-menu-fab,
+  .dk-tasks-panel :is(.dash-sub-pill, .dash-sub-pill-act, .dk-task-check, .dk-task-edit, .dk-task-del,
+    .dk-task-note-link, .dk-task-input, .dk-task-dt, .dk-task-submit-btn, .dk-task-cancel-btn,
+    .dk-dd-selected, .dk-dd-option, .dk-day-chip, .dk-recur-mode-btn, .dk-recur-date-inp, .dk-recur-count-inp),
+  .cls-shell :is(.cls-btn-outline, .cls-btn-primary, .cls-icon-ghost, .cls-tab, .cls-subtab-btn,
+    .cls-seg-btn, .cls-day-chip, .cls-cal-day, .cls-date-cal-btn, .cls-time-dd-btn, .cls-time-opt,
+    .cls-search-box input, .cls-filter-val, .dk-dd-selected, .dk-dd-option) {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  .dk-tasks-panel :is(.dk-task-check, .dk-task-edit, .dk-task-del),
+  .cls-shell .cls-icon-ghost,
+  .dash-menu-btn.dash-mobile-menu-fab {
+    min-width: 44px;
+  }
+  .dk-task-check {
+    margin-top: 0;
+  }
+  .cls-shell :is(.cls-search-box input, .cls-drawer-form input:not([type="checkbox"]), .cls-drawer-form textarea, .cls-filter-val),
+  .dk-tasks-panel :is(.dk-task-input, .dk-task-dt, .dk-recur-date-inp, .dk-recur-count-inp) {
+    font-size: 16px;
+  }
+  .cls-table-wrap {
+    overscroll-behavior-x: contain;
+  }
+  .cls-shell .cls-table-wrap {
+    scrollbar-width: thin;
+  }
+  .cls-shell .cls-table-wrap::-webkit-scrollbar {
+    display: block;
+    height: 6px;
+  }
+  .cls-shell .cls-table-wrap::-webkit-scrollbar-thumb {
+    background: var(--paper-border);
+    border-radius: 999px;
   }
 }
 
@@ -19795,19 +19934,4 @@ html[data-palette="4"] .dash-nb-slim-card {
 .dash-nb-slim-card:hover .dash-nb-slim-acts,
 .dash-nb-slim-card:focus-within .dash-nb-slim-acts {
   display: inline-flex;
-}
-
-.wb-dropup-menu > button.dropup-item {
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.wb-dropup-menu > button.wb-session-action {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  line-height: normal;
 }

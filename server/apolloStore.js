@@ -107,7 +107,7 @@ function defaultUnifiedSettings() {
       showGrid: true,
       accentColor: '',
       fontScale: 'normal',
-      lang: 'vi'
+      lang: 'en'
     },
     assistant: {
       defaultMode: 'agent',

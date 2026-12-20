@@ -12,7 +12,7 @@ function readInitialLang() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'vi' || saved === 'en') return saved;
   } catch {}
-  return 'vi';
+  return 'en';
 }
 
 let currentLang = readInitialLang();

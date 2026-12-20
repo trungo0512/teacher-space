@@ -1,4 +1,4 @@
-// Same-origin session capability guard for Teacher Space local APIs.
+// Same-origin session capability guard for Du Kich Studio local APIs.
 // Extracts the per-process token from index.html once into closure memory, removes the DOM tag,
 // and attaches X-DK-Session-Token strictly to same-origin /@api/ fetch calls.
 

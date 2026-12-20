@@ -51,7 +51,31 @@ const MAIL_ICONS = {
   undo:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.2 2.6 7l2.9 2.8"/><path d="M3 7h6.4a3.6 3.6 0 1 1 0 7H7.2"/></svg>',
   close:
-    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8"/></svg>'
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8"/></svg>',
+  bold:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3.2h4.2a2.4 2.4 0 0 1 0 4.8H4.5V3.2Zm0 4.8h4.7a2.5 2.5 0 0 1 0 5H4.5V8Z"/></svg>',
+  italic:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 3.2h4.6M4.6 12.8h4.6M9.4 3.2 6.6 12.8"/></svg>',
+  underline:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3.2v4.6a3.5 3.5 0 0 0 7 0V3.2M3.5 13.2h9"/></svg>',
+  strike:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5.2c0-1.2-1.2-2-2.9-2-1.7 0-2.8.8-2.8 2 0 .9.6 1.5 1.9 1.9M5 10.9c.2 1.2 1.4 2 3.1 2 1.8 0 3-.8 3-2.1 0-.7-.4-1.2-1.1-1.6M2.8 8h10.4"/></svg>',
+  clear:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 3.3 6.2 6.2-3 3H5.1L2.7 10l3.8-6.7Z"/><path d="M8.8 12.5h4.6"/></svg>',
+  alignLeft:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M2.5 4h11M2.5 6.8h7.5M2.5 9.6h11M2.5 12.4h7.5"/></svg>',
+  alignCenter:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M2.5 4h11M4.3 6.8h7.4M2.5 9.6h11M4.3 12.4h7.4"/></svg>',
+  alignRight:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M2.5 4h11M6 6.8h7.5M2.5 9.6h11M6 12.4h7.5"/></svg>',
+  bulletList:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><circle cx="3.2" cy="4.2" r=".8" fill="currentColor" stroke="none"/><circle cx="3.2" cy="8" r=".8" fill="currentColor" stroke="none"/><circle cx="3.2" cy="11.8" r=".8" fill="currentColor" stroke="none"/><path d="M6.2 4.2h7M6.2 8h7M6.2 11.8h7"/></svg>',
+  orderedList:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 3.5h1.2v3M2.4 9.5c.3-.5 1.4-.5 1.5.3 0 .8-1.5 1.3-1.5 2.1h1.6M6.5 4.5h6.8M6.5 8h6.8M6.5 11.5h6.8"/></svg>',
+  outdent:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M7.5 6.8h6M7.5 9.6h6M2.5 12.4h11M4.8 6.4 2.5 8l2.3 1.6"/></svg>',
+  indent:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M7.5 6.8h6M7.5 9.6h6M2.5 12.4h11M2.5 6.4 4.8 8l-2.3 1.6"/></svg>'
 };
 
 const AVATAR_TONES = [
@@ -76,10 +100,26 @@ function avatarProps(name = '') {
 
 function formatBytes(bytes) {
   const n = Number(bytes || 0);
-  if (!Number.isFinite(n) || n <= 0) return '';
+  if (!Number.isFinite(n) || n <= 0) return '0 KB';
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${Math.round(n / 1024)} KB`;
   return `${(n / 1048576).toFixed(1)} MB`;
+}
+
+function plainTextToComposeHtml(text) {
+  const raw = String(text || '').replace(/\r\n/g, '\n');
+  if (!raw.trim()) return '';
+  return raw
+    .split('\n')
+    .map((line) => (line ? `<div>${escapeHtml(line)}</div>` : '<div><br></div>'))
+    .join('');
+}
+
+function estimateComposeSizeBytes(c) {
+  if (!c) return 0;
+  const textLen = new TextEncoder().encode(`${c.body || ''}${c.bodyHtml || ''}${c.quotedText || ''}`).length;
+  const attLen = (c.attachments || []).reduce((sum, a) => sum + (Number(a?.size) || 0), 0);
+  return textLen + attLen;
 }
 
 function formatMailDate(iso) {
@@ -168,14 +208,32 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
     notice = { kind, text: sanitizeNoDashes(text || '') };
   }
 
-  function openCompose({ id = '', to = '', subject = '', body = '', prevBody = '', inReplyTo = '' } = {}) {
+  function openCompose({
+    id = '',
+    to = '',
+    toName = '',
+    cc = '',
+    subject = '',
+    body = '',
+    bodyHtml = '',
+    prevBody = '',
+    inReplyTo = '',
+    quotedMeta = '',
+    quotedText = ''
+  } = {}) {
     composeState = {
       id,
       to,
+      toName,
+      cc,
       subject,
       body,
+      bodyHtml: bodyHtml || plainTextToComposeHtml(body),
       prevBody,
       inReplyTo,
+      quotedMeta,
+      quotedText,
+      editingTo: !String(to || '').trim(),
       attachments: [],
       scheduleEnabled: false,
       sendAtLocal: defaultScheduleInputValue(),
@@ -452,85 +510,177 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
   function renderComposeHtml() {
     const c = composeState;
     const busy = c.busy ? 'disabled' : '';
+    const activeAcc = (config?.accounts || []).find((a) => a.id === config?.activeAccountId) || config?.accounts?.[0] || config || {};
+    const fromDisplay = activeAcc.displayName
+      ? `${activeAcc.displayName} - ${activeAcc.email || ''}`
+      : (activeAcc.email || '');
+    const safeEditorHtml = DOMPurify.sanitize(c.bodyHtml || '', { USE_PROFILES: { html: true } });
+    const sizeText = formatBytes(estimateComposeSizeBytes(c));
+
     return `
-      <div class="mail-ws-compose">
-        <div class="mail-ws-compose-head">
-          <h4>${escapeHtml(c.id ? lbl('Chỉnh sửa Thư nháp', 'Edit Draft') : c.inReplyTo ? lbl('Trả lời Email', 'Reply Email') : lbl('Soạn Email mới', 'New Email'))}</h4>
-          <button type="button" class="ctrl-btn" id="mail-comp-close" ${busy}>${escapeHtml(lbl('Đóng', 'Close'))}</button>
-        </div>
+      <div class="mail-ws-compose is-hairline">
+        <div class="mail-comp-rows">
+          <div class="mail-comp-row is-to">
+            <span class="mail-comp-label">To:</span>
+            <div class="mail-comp-row-val">
+              ${
+                c.to && !c.editingTo
+                  ? `<button type="button" class="mail-comp-recip-chip" id="mail-comp-recip-chip" title="${escapeHtml(c.to)}" ${busy}>
+                      <span>${escapeHtml(c.toName || c.to)}</span>
+                      <span class="mail-comp-chip-chev">▾</span>
+                    </button>`
+                  : `<input type="email" id="mail-comp-to" class="mail-comp-line-input" value="${escapeHtml(c.to)}" placeholder="student@gmail.com" ${busy} />`
+              }
+            </div>
+            <button type="button" class="mail-comp-close-x" id="mail-comp-close" ${busy} title="${escapeHtml(lbl('Đóng', 'Close'))}" aria-label="${escapeHtml(lbl('Đóng', 'Close'))}">×</button>
+          </div>
 
-        <label class="mail-ws-field">
-          <span>${lbl('Người nhận (To)', 'To')}</span>
-          <input type="email" id="mail-comp-to" class="ash-input" value="${escapeHtml(c.to)}" placeholder="student@gmail.com" ${busy} />
-        </label>
+          <div class="mail-comp-row">
+            <span class="mail-comp-label">Cc:</span>
+            <input type="text" id="mail-comp-cc" class="mail-comp-line-input" value="${escapeHtml(c.cc || '')}" placeholder="cc@example.com" ${busy} />
+          </div>
 
-        <label class="mail-ws-field">
-          <span>${lbl('Tiêu đề (Subject)', 'Subject')}</span>
-          <input type="text" id="mail-comp-sub" class="ash-input" value="${escapeHtml(c.subject)}" placeholder="${escapeHtml(lbl('Tiêu đề email...', 'Email subject...'))}" ${busy} />
-        </label>
+          <div class="mail-comp-row">
+            <span class="mail-comp-label">Subject:</span>
+            <input type="text" id="mail-comp-sub" class="mail-comp-line-input is-subject" value="${escapeHtml(c.subject)}" placeholder="${escapeHtml(lbl('Tiêu đề email...', 'Email subject...'))}" ${busy} />
+          </div>
 
-        <label class="mail-ws-field">
-          <span>${lbl('Nội dung', 'Message')}</span>
-          <textarea id="mail-comp-body" class="ash-input" rows="11" placeholder="${escapeHtml(lbl('Nhập nội dung email...', 'Write your message...'))}" ${busy}>${escapeHtml(c.body)}</textarea>
-        </label>
+          <div class="mail-comp-row is-static">
+            <span class="mail-comp-label">From:</span>
+            <span class="mail-comp-from-val">${escapeHtml(fromDisplay)}</span>
+          </div>
 
-        <div class="mail-ws-comp-attach-row">
-          <label class="ctrl-btn" title="${escapeHtml(lbl('Đính kèm tối đa 5 tệp (10MB)', 'Attach up to 5 files (10MB)'))}">
-            <span class="mail-ws-ico-sm">${MAIL_ICONS.clip}</span>
-            <span>${escapeHtml(lbl('Đính kèm tệp', 'Attach files'))}</span>
-            <input type="file" id="mail-comp-files" multiple hidden ${busy} />
-          </label>
-          <div class="mail-ws-att-chips">
-            ${(c.attachments || [])
-              .map(
-                (att, i) => `
-              <span class="mail-ws-att-chip">
-                <span>${escapeHtml(att.filename)}</span>
-                <small>${escapeHtml(formatBytes(att.size))}</small>
-                <button type="button" data-comp-del-att="${i}" aria-label="Remove">×</button>
-              </span>`
-              )
-              .join('')}
+          <div class="mail-comp-row is-meta">
+            <span>Message Size: <strong id="mail-comp-size-val">${escapeHtml(sizeText)}</strong></span>
           </div>
         </div>
 
-        <div class="mail-ws-comp-schedule">
-          <label class="mail-ws-check">
-            <input type="checkbox" id="mail-comp-sched-chk" ${c.scheduleEnabled ? 'checked' : ''} ${busy} />
-            <span>${escapeHtml(lbl('Hẹn giờ gửi (Schedule Send)', 'Schedule send time'))}</span>
+        <div class="mail-comp-toolbar" role="toolbar" aria-label="Formatting">
+          <select id="mail-fmt-block" class="mail-fmt-select" title="${escapeHtml(lbl('Kiểu đoạn', 'Paragraph style'))}" ${busy}>
+            <option value="P">Body</option>
+            <option value="H2">Heading</option>
+            <option value="H3">Subheading</option>
+          </select>
+
+          <select id="mail-fmt-size" class="mail-fmt-select is-size" title="${escapeHtml(lbl('Cỡ chữ', 'Text size'))}" ${busy}>
+            <option value="13">13</option>
+            <option value="14" selected>14</option>
+            <option value="15">15</option>
+            <option value="16">16</option>
+            <option value="18">18</option>
+            <option value="20">20</option>
+          </select>
+
+          <label class="mail-fmt-color-btn" title="${escapeHtml(lbl('Màu chữ', 'Text color'))}">
+            <span class="mail-fmt-color-swatch" id="mail-fmt-color-swatch"></span>
+            <input type="color" id="mail-fmt-color" value="#1C1B19" ${busy} />
           </label>
+
+          <button type="button" class="mail-fmt-btn" data-fmt-cmd="removeFormat" title="${escapeHtml(lbl('Xóa định dạng', 'Clear formatting'))}" ${busy}>${MAIL_ICONS.clear}</button>
+
+          <div class="mail-fmt-seg">
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="bold" title="Bold" ${busy}>${MAIL_ICONS.bold}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="italic" title="Italic" ${busy}>${MAIL_ICONS.italic}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="underline" title="Underline" ${busy}>${MAIL_ICONS.underline}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="strikeThrough" title="Strikethrough" ${busy}>${MAIL_ICONS.strike}</button>
+          </div>
+
+          <div class="mail-fmt-seg">
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="justifyLeft" title="Align Left" ${busy}>${MAIL_ICONS.alignLeft}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="justifyCenter" title="Align Center" ${busy}>${MAIL_ICONS.alignCenter}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="justifyRight" title="Align Right" ${busy}>${MAIL_ICONS.alignRight}</button>
+          </div>
+
+          <div class="mail-fmt-seg">
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="insertUnorderedList" title="Bulleted List" ${busy}>${MAIL_ICONS.bulletList}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="insertOrderedList" title="Numbered List" ${busy}>${MAIL_ICONS.orderedList}</button>
+          </div>
+
+          <div class="mail-fmt-seg">
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="outdent" title="Decrease Indent" ${busy}>${MAIL_ICONS.outdent}</button>
+            <button type="button" class="mail-fmt-btn" data-fmt-cmd="indent" title="Increase Indent" ${busy}>${MAIL_ICONS.indent}</button>
+          </div>
+
+          <label class="mail-fmt-btn mail-fmt-attach-btn" title="${escapeHtml(lbl('Đính kèm tối đa 5 tệp (10MB)', 'Attach up to 5 files (10MB)'))}">
+            <span class="mail-ws-ico-sm">${MAIL_ICONS.clip}</span>
+            <input type="file" id="mail-comp-files" multiple hidden ${busy} />
+          </label>
+        </div>
+
+        <div class="mail-comp-editor-wrap">
+          <div
+            id="mail-comp-editor"
+            class="mail-comp-editor"
+            contenteditable="${c.busy ? 'false' : 'true'}"
+            data-placeholder="${escapeHtml(lbl('Nhập nội dung email...', 'Write your message...'))}"
+          >${safeEditorHtml}</div>
+
           ${
-            c.scheduleEnabled
-              ? `<input type="datetime-local" id="mail-comp-sched-dt" class="ash-input mail-ws-dt-input" value="${escapeHtml(c.sendAtLocal)}" ${busy} />`
+            c.quotedText
+              ? `<div class="mail-comp-quoted">
+                  <div class="mail-comp-quoted-meta">${escapeHtml(c.quotedMeta || '')}</div>
+                  <div class="mail-comp-quoted-body">${escapeHtml(c.quotedText)}</div>
+                </div>`
               : ''
           }
         </div>
 
-        <div class="mail-ws-comp-actions">
-          <div class="mail-ws-comp-left-acts">
-            <button type="button" class="ctrl-btn" id="mail-comp-save-draft" ${busy}>${escapeHtml(lbl('Lưu nháp', 'Save Draft'))}</button>
+        ${
+          (c.attachments || []).length > 0
+            ? `<div class="mail-ws-att-chips">
+                ${(c.attachments || [])
+                  .map(
+                    (att, i) => `
+                  <span class="mail-ws-att-chip">
+                    <span>${escapeHtml(att.filename)}</span>
+                    <small>${escapeHtml(formatBytes(att.size))}</small>
+                    <button type="button" data-comp-del-att="${i}" aria-label="Remove">×</button>
+                  </span>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+
+        <div class="mail-comp-footer">
+          <div class="mail-ws-comp-schedule">
+            <label class="mail-ws-check">
+              <input type="checkbox" id="mail-comp-sched-chk" ${c.scheduleEnabled ? 'checked' : ''} ${busy} />
+              <span>${escapeHtml(lbl('Hẹn giờ gửi (Schedule Send)', 'Schedule send time'))}</span>
+            </label>
             ${
-              c.id
-                ? `<button type="button" class="ctrl-btn ctrl-btn-danger" id="mail-comp-del-draft" ${busy}>${escapeHtml(lbl('Xóa nháp', 'Delete Draft'))}</button>`
+              c.scheduleEnabled
+                ? `<input type="datetime-local" id="mail-comp-sched-dt" class="ash-input mail-ws-dt-input" value="${escapeHtml(c.sendAtLocal)}" ${busy} />`
                 : ''
             }
           </div>
-          <div class="mail-ws-comp-right-acts">
-            ${
-              c.prevBody
-                ? `<button type="button" class="ctrl-btn" id="mail-comp-undo-polish" ${busy} title="${escapeHtml(lbl('Hoàn tác về bản trước', 'Undo Polish'))}">${MAIL_ICONS.undo}<span>Undo</span></button>`
-                : ''
-            }
-            <button type="button" class="ctrl-btn" id="mail-comp-apollo-polish" ${busy || busyAction === 'polish' ? 'disabled' : ''}>${busyAction === 'polish' ? escapeHtml(lbl('Apollo đang viết...', 'Polishing...')) : escapeHtml(lbl('Nhờ Apollo viết mượt hơn', 'Polish with Apollo'))}</button>
-            <button type="button" class="ctrl-btn is-active" id="mail-comp-send" ${busy}>
+
+          <div class="mail-ws-comp-actions">
+            <div class="mail-ws-comp-left-acts">
+              <button type="button" class="ctrl-btn" id="mail-comp-save-draft" ${busy}>${escapeHtml(lbl('Lưu nháp', 'Save Draft'))}</button>
               ${
-                c.busy
-                  ? '...'
-                  : c.scheduleEnabled
-                    ? escapeHtml(lbl('Đặt lịch gửi', 'Schedule Send'))
-                    : escapeHtml(lbl('Gửi ngay', 'Send Now'))
+                c.id
+                  ? `<button type="button" class="ctrl-btn ctrl-btn-danger" id="mail-comp-del-draft" ${busy}>${escapeHtml(lbl('Xóa nháp', 'Delete Draft'))}</button>`
+                  : ''
               }
-            </button>
+            </div>
+            <div class="mail-ws-comp-right-acts">
+              ${
+                c.prevBody
+                  ? `<button type="button" class="ctrl-btn" id="mail-comp-undo-polish" ${busy} title="${escapeHtml(lbl('Hoàn tác về bản trước', 'Undo Polish'))}">${MAIL_ICONS.undo}<span>Undo</span></button>`
+                  : ''
+              }
+              <button type="button" class="ctrl-btn" id="mail-comp-apollo-polish" ${busy || busyAction === 'polish' ? 'disabled' : ''}>${busyAction === 'polish' ? escapeHtml(lbl('Apollo đang viết...', 'Polishing...')) : escapeHtml(lbl('Nhờ Apollo viết mượt hơn', 'Polish with Apollo'))}</button>
+              <button type="button" class="ctrl-btn is-active" id="mail-comp-send" ${busy}>
+                ${
+                  c.busy
+                    ? '...'
+                    : c.scheduleEnabled
+                      ? escapeHtml(lbl('Đặt lịch gửi', 'Schedule Send'))
+                      : escapeHtml(lbl('Gửi ngay', 'Send Now'))
+                }
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1202,9 +1352,12 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
         busyAction = '';
         openCompose({
           to: activeMessage.fromEmail || '',
+          toName: activeMessage.from || '',
           subject: res.subject || (/^re:/i.test(activeMessage.subject || '') ? activeMessage.subject : `Re: ${activeMessage.subject || ''}`),
           body: res.body || '',
-          inReplyTo: activeMessage.messageId || ''
+          inReplyTo: activeMessage.messageId || '',
+          quotedMeta: `On ${formatMailDate(activeMessage.date)}, ${activeMessage.from || activeMessage.fromEmail} <${activeMessage.fromEmail}> wrote:`,
+          quotedText: String(activeMessage.textClean || '').slice(0, 1200)
         });
       } catch (err) {
         busyAction = '';
@@ -1266,9 +1419,12 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
       const sub = /^re:/i.test(activeMessage.subject || '') ? activeMessage.subject : `Re: ${activeMessage.subject || ''}`;
       openCompose({
         to: activeMessage.fromEmail || '',
+        toName: activeMessage.from || '',
         subject: sub,
         body: '',
-        inReplyTo: activeMessage.messageId || ''
+        inReplyTo: activeMessage.messageId || '',
+        quotedMeta: `On ${formatMailDate(activeMessage.date)}, ${activeMessage.from || activeMessage.fromEmail} <${activeMessage.fromEmail}> wrote:`,
+        quotedText: String(activeMessage.textClean || '').slice(0, 1200)
       });
     });
 
@@ -1340,15 +1496,89 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
 
     // Compose bindings
     if (composeState) {
-      containerEl.querySelector('#mail-comp-to')?.addEventListener('input', (e) => {
+      const editorEl = containerEl.querySelector('#mail-comp-editor');
+      const syncEditorToState = () => {
+        if (!composeState || !editorEl) return;
+        composeState.bodyHtml = editorEl.innerHTML;
+        composeState.body = editorEl.innerText.replace(/\r\n/g, '\n').trim();
+        const sizeEl = containerEl.querySelector('#mail-comp-size-val');
+        if (sizeEl) sizeEl.textContent = formatBytes(estimateComposeSizeBytes(composeState));
+      };
+
+      containerEl.querySelector('#mail-comp-recip-chip')?.addEventListener('click', () => {
+        composeState.editingTo = true;
+        render();
+        setTimeout(() => {
+          const inp = containerEl.querySelector('#mail-comp-to');
+          inp?.focus();
+          inp?.select();
+        }, 0);
+      });
+      const compToEl = containerEl.querySelector('#mail-comp-to');
+      compToEl?.addEventListener('input', (e) => {
         composeState.to = e.target.value;
+        composeState.toName = '';
+      });
+      compToEl?.addEventListener('blur', () => {
+        setTimeout(() => {
+          if (!unmounted && composeState && composeState.editingTo && composeState.to.trim() && document.activeElement?.id !== 'mail-comp-to') {
+            composeState.editingTo = false;
+            render();
+          }
+        }, 120);
+      });
+      containerEl.querySelector('#mail-comp-cc')?.addEventListener('input', (e) => {
+        composeState.cc = e.target.value;
       });
       containerEl.querySelector('#mail-comp-sub')?.addEventListener('input', (e) => {
         composeState.subject = e.target.value;
       });
-      containerEl.querySelector('#mail-comp-body')?.addEventListener('input', (e) => {
-        composeState.body = e.target.value;
+      editorEl?.addEventListener('input', syncEditorToState);
+
+      containerEl.querySelectorAll('[data-fmt-cmd]').forEach((btn) => {
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', () => {
+          const cmd = btn.dataset.fmtCmd;
+          if (!cmd || !editorEl) return;
+          editorEl.focus();
+          document.execCommand(cmd, false, null);
+          syncEditorToState();
+        });
       });
+
+      containerEl.querySelector('#mail-fmt-block')?.addEventListener('change', (e) => {
+        const tag = e.target.value || 'P';
+        if (!editorEl) return;
+        editorEl.focus();
+        document.execCommand('formatBlock', false, tag);
+        syncEditorToState();
+      });
+
+      containerEl.querySelector('#mail-fmt-size')?.addEventListener('change', (e) => {
+        const px = Number(e.target.value) || 14;
+        if (!editorEl) return;
+        editorEl.focus();
+        document.execCommand('fontSize', false, '4');
+        editorEl.querySelectorAll('font[size="4"]').forEach((fontEl) => {
+          const span = document.createElement('span');
+          span.style.fontSize = `${px}px`;
+          while (fontEl.firstChild) span.appendChild(fontEl.firstChild);
+          fontEl.replaceWith(span);
+        });
+        syncEditorToState();
+      });
+
+      const colorInput = containerEl.querySelector('#mail-fmt-color');
+      const colorSwatch = containerEl.querySelector('#mail-fmt-color-swatch');
+      colorInput?.addEventListener('input', (e) => {
+        const hex = e.target.value || '#1C1B19';
+        if (colorSwatch) colorSwatch.style.background = hex;
+        if (!editorEl) return;
+        editorEl.focus();
+        document.execCommand('foreColor', false, hex);
+        syncEditorToState();
+      });
+
       containerEl.querySelector('#mail-comp-close')?.addEventListener('click', () => {
         composeState = null;
         render();
@@ -1379,6 +1609,7 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
       });
 
       containerEl.querySelector('#mail-comp-save-draft')?.addEventListener('click', async () => {
+        syncEditorToState();
         composeState.busy = true;
         render();
         try {
@@ -1408,11 +1639,13 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
       containerEl.querySelector('#mail-comp-undo-polish')?.addEventListener('click', () => {
         if (!composeState || !composeState.prevBody) return;
         composeState.body = composeState.prevBody;
+        composeState.bodyHtml = plainTextToComposeHtml(composeState.prevBody);
         composeState.prevBody = '';
         render();
       });
 
       containerEl.querySelector('#mail-comp-apollo-polish')?.addEventListener('click', async () => {
+        syncEditorToState();
         if (!composeState || busyAction) return;
         if (!String(composeState.body || '').trim()) {
           setNotice('err', lbl('Hãy nhập nội dung nháp trước để Apollo chỉnh mượt hơn.', 'Write a quick draft first for Apollo to polish.'));
@@ -1430,7 +1663,10 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
           });
           if (composeState) {
             if (res.subject) composeState.subject = res.subject;
-            if (res.body) composeState.body = res.body;
+            if (res.body) {
+              composeState.body = res.body;
+              composeState.bodyHtml = plainTextToComposeHtml(res.body);
+            }
             setNotice('ok', lbl('Apollo đã viết mượt lại ngay tại chỗ (có thể bấm Undo nếu muốn hoàn tác).', 'Polished inline by Apollo (click Undo to revert).'));
           }
         } catch (err) {
@@ -1442,17 +1678,28 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
       });
 
       containerEl.querySelector('#mail-comp-send')?.addEventListener('click', async () => {
+        syncEditorToState();
         composeState.busy = true;
         setNotice('', '');
         render();
         try {
+          const cleanBodyPart = String(composeState.body || '').trim();
+          const fullText = composeState.quotedText
+            ? `${cleanBodyPart}\n\n${composeState.quotedMeta || ''}\n${composeState.quotedText}`.trim()
+            : cleanBodyPart;
+          const safeMainHtml = DOMPurify.sanitize(composeState.bodyHtml || '', { USE_PROFILES: { html: true } });
+          const quotedHtml = composeState.quotedText
+            ? `<blockquote style="margin:14px 0 0;padding:4px 0 4px 12px;border-left:2px solid #cbd5e1;color:#64748b;"><div style="margin-bottom:6px;font-size:12px;">${escapeHtml(composeState.quotedMeta || '')}</div><div style="white-space:pre-wrap;">${escapeHtml(composeState.quotedText)}</div></blockquote>`
+            : '';
+          const fullHtml = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;font-size:14px;line-height:1.6;">${safeMainHtml || plainTextToComposeHtml(cleanBodyPart)}${quotedHtml}</div>`;
+
           if (composeState.scheduleEnabled) {
             const dt = new Date(composeState.sendAtLocal);
             if (Number.isNaN(dt.getTime())) throw new Error(lbl('Chọn ngày giờ gửi hợp lệ.', 'Pick a valid date/time.'));
             await scheduleEmail({
               to: composeState.to,
               subject: composeState.subject,
-              body: composeState.body,
+              body: fullText,
               inReplyTo: composeState.inReplyTo,
               sendAtIso: dt.toISOString(),
               attachments: composeState.attachments
@@ -1464,8 +1711,10 @@ export function mountMailWorkspace(containerEl, { onOpenMailSettings, onAskApoll
           } else {
             await sendMailMessage({
               to: composeState.to,
+              cc: composeState.cc,
               subject: composeState.subject,
-              body: composeState.body,
+              body: fullText,
+              html: fullHtml,
               inReplyTo: composeState.inReplyTo,
               attachments: composeState.attachments
             });

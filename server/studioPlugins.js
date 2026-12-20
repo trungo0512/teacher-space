@@ -48,7 +48,9 @@ import {
   saveVisualOnDisk
 } from './visualStore.js';
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { DATA_DIR } from './runtimePaths.js';
+
+const ROOT_DIR = DATA_DIR;
 
 function loadCoursePdfMap() {
   const cfgPath = path.join(ROOT_DIR, 'local.paths.json');

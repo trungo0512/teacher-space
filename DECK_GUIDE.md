@@ -13,7 +13,7 @@ SLIDE-DECK/
 ├── src/                     # Engine trình chiếu Vite (KHÔNG cần sửa khi thêm bài mới)
 └── decks/
     ├── _template/           # Thư mục mẫu (tự động ẩn khỏi trang Mục lục)
-    ├── 01-sample-deck/     # Bài mẫu 1
+    ├── 01-demo-du-kich/     # Bài mẫu 1
     ├── 02-demo-tropical/    # Bài mẫu 2
     └── <slug-bai-moi>/      # Bài mới bất kỳ (chỉ cần tạo thư mục theo đúng cấu trúc)
         ├── slides.json      # Metadata + danh sách slide
@@ -32,9 +32,9 @@ SLIDE-DECK/
 {
   "title": "Tên bài thuyết trình",
   "subtitle": "Mô tả ngắn 1-2 câu hiển thị ở trang Mục lục",
-  "author": "Teacher Space",
+  "author": "Thầy Trung · IELTS Du Kích",
   "date": "2026-11",
-  "defaultTheme": "lucky-charm",
+  "defaultTheme": "du-kich",
   "defaultGrid": true,
   "slides": [ ]
 }
@@ -49,7 +49,7 @@ SLIDE-DECK/
 
 | Mã `defaultTheme` | Tên hiển thị | Chế độ | Nền | Nhấn Italic (`*...*`) | Accent (kẻ/tag/số trang/Tools) | Highlight (`==...==`) |
 |---|---|---|---|---|---|---|
-| `"lucky-charm"` | Lucky Charm (Mặc định) | Light | `#FAF8F2` | Royal Blue `#00338D` | Impact Red `#C60C30` | Vàng bơ `rgba(255, 218, 68, 0.78)` |
+| `"du-kich"` | Du Kích (Mặc định) | Light | `#FAF8F2` | Royal Blue `#00338D` | Impact Red `#C60C30` | Vàng bơ `rgba(255, 218, 68, 0.78)` |
 | `"1"` | Summer Tropical | Light | `#F6FBF9` | Tangerine `#FF5722` | Lagoon Teal `#00838F` | Vàng chanh `rgba(255, 214, 48, 0.80)` |
 | `"2"` | Rainforest | Light | `#F4F8F4` | Emerald `#1B7A46` | Forest Canopy `#1B4332` | Xanh cốm `rgba(167, 214, 72, 0.76)` |
 | `"3"` | Navy & Gold | Dark | `#0D1B2A` | Golden Yellow `#F4B400` | Golden Yellow `#F4B400` | Vàng sáng `rgba(244, 180, 0, 0.46)` |
@@ -67,7 +67,7 @@ Không cần viết thẻ HTML trong `slides.json`. Dùng trực tiếp 3 cú ph
 
 Nguyên tắc trình bày Editorial Study Note:
 - **Thứ tự bắt buộc 2 slide đầu tiên của mọi deck:**
-  1. **Slide 1 (`cover`):** Trang bìa tiêu đề chính (`kicker`: `"Tự Học Tiếng Anh"`, `meta` gồm `@teacher-space` / `TEACHER SPACE` và `SKILL`).
+  1. **Slide 1 (`cover`):** Trang bìa tiêu đề chính (`kicker`: `"Tự Học Tiếng Anh"`, `meta` gồm `@ielts.dukich` / `IELTS DU KÍCH` và `SKILL`).
   2. **Slide 2 (`toc`):** Trang **Contents (Mục lục)** có danh sách bookmark tự động (hoặc tùy chỉnh) cho phép click nhảy thẳng tới từng slide/phần trong bài.
 - **Nội dung hoàn toàn phi kỹ thuật (non-technical):** Chữ hiển thị trên slide chỉ viết cho người nghe/học viên, tuyệt đối không đưa tên biến, JSON, tên layout, đường dẫn thư mục hay thuật ngữ lập trình vào nội dung slide.
 - **Chuẩn nhãn tiếng Anh cho metadata điều hướng:** Trường `chapter` (cạnh số trang `02 / 06`) và `kicker` (nhãn Section trên tiêu đề) viết bằng tiếng Anh ngắn gọn, ví dụ `"chapter": "Core Theory"`, `"kicker": "Section 01 · Critical Thinking"`.
@@ -96,7 +96,7 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
   "title": "Tiêu đề lớn có *từ khóa nhấn*",
   "subtitle": "Đoạn dẫn ngắn có ==ý cốt lõi==.",
   "meta": [
-    { "label": "@teacher-space", "value": "TEACHER SPACE" },
+    { "label": "@ielts.dukich", "value": "IELTS DU KÍCH" },
     { "label": "SKILL", "value": "Reading · Writing · Vocabulary · Grammar" }
   ]
 }
@@ -197,7 +197,7 @@ Mọi slide đều hỗ trợ trường tùy chọn `"chapter": "Tên chương"`
     "Điểm nhớ 3."
   ],
   "cta": "Hỏi đáp & Thực hành",
-  "contact": "teacher-space.local"
+  "contact": "ieltsdukich.com"
 }
 ```
 

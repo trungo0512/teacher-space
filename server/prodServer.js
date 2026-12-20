@@ -1,16 +1,22 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { resolveSafeChildPath, safeDecode, sendJsonError } from './securityGuard.js';
 import { ensureOllamaRunning } from './ollamaAutoStart.js';
 import { createStudioPlugins, injectSessionTokenHtml } from './studioPlugins.js';
+import {
+  APP_DIR,
+  DATA_DIR,
+  IS_DESKTOP_SHELL,
+  ensureDataLayout,
+  readAppVersion
+} from './runtimePaths.js';
+import { handleCoreUpdaterRequest } from './coreUpdater.js';
 
-const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(SERVER_DIR, '..');
-const DIST_DIR = path.join(ROOT_DIR, 'dist');
-const HOST = process.env.HOST || 'localhost';
+const DIST_DIR = path.join(APP_DIR, 'dist');
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 5288);
+const APP_VERSION = readAppVersion();
 
 const STATIC_MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -42,13 +48,15 @@ const STATIC_MIME = {
 };
 
 if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
-  console.error('[SLIDE-DECK] Missing dist/index.html. Run "npm run build" first.');
+  console.error(`[SLIDE-DECK] Missing dist/index.html in ${DIST_DIR}. Run "npm run build" first.`);
   process.exit(1);
 }
 
+ensureDataLayout();
+
 const middlewares = [];
 const serverShim = {
-  config: { root: ROOT_DIR },
+  config: { root: DATA_DIR },
   middlewares: {
     use(fn) {
       if (typeof fn === 'function') middlewares.push(fn);
@@ -76,7 +84,7 @@ function resolveStaticFile(urlPath) {
   if (urlPath === '/brandsheet.html') {
     const distBrand = path.join(DIST_DIR, 'brandsheet.html');
     if (fs.existsSync(distBrand)) return distBrand;
-    const rootBrand = path.join(ROOT_DIR, 'brandsheet.html');
+    const rootBrand = path.join(APP_DIR, 'brandsheet.html');
     if (fs.existsSync(rootBrand)) return rootBrand;
     return null;
   }
@@ -89,7 +97,7 @@ function resolveStaticFile(urlPath) {
     return candidate;
   }
 
-  const publicFallback = decoded ? resolveSafeChildPath(path.join(ROOT_DIR, 'public'), decoded) : null;
+  const publicFallback = decoded ? resolveSafeChildPath(path.join(APP_DIR, 'public'), decoded) : null;
   if (publicFallback && fs.existsSync(publicFallback) && fs.statSync(publicFallback).isFile()) {
     return publicFallback;
   }
@@ -149,6 +157,30 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0] || '/';
+
+  if (urlPath === '/@api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(JSON.stringify({
+      ok: true,
+      version: APP_VERSION,
+      pid: process.pid,
+      desktopShell: IS_DESKTOP_SHELL,
+      dataDir: DATA_DIR
+    }));
+    return;
+  }
+
+  if (handleCoreUpdaterRequest(req, res, urlPath)) {
+    return;
+  }
+
   let idx = 0;
   const next = (err) => {
     if (err) {
@@ -180,6 +212,7 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Teacher Space ready at http://localhost:${PORT}`);
+  console.log(`Teacher Space v${APP_VERSION} ready at http://${HOST}:${PORT}`);
+  console.log(`[SLIDE-DECK] AppDir=${APP_DIR} | DataDir=${DATA_DIR}`);
   ensureOllamaRunning().catch(() => {});
 });

@@ -211,7 +211,7 @@ export function validateSlideObject(raw) {
 
   if (type === 'quote') {
     slide.quote = cleanStr(raw.quote, 420) || 'Clarity comes before speed.';
-    slide.author = cleanStr(raw.author, 80) || 'Teacher Space';
+    slide.author = cleanStr(raw.author, 80) || 'IELTS Du Kich';
     const role = cleanStr(raw.role, 100);
     if (role) slide.role = role;
     return slide;

@@ -389,6 +389,25 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
           taskProjectId: taskProjectId || ''
         })
       );
+      const sp = new URLSearchParams(window.location.search);
+      const onLauncher =
+        !sp.has('deck') &&
+        !sp.has('note') &&
+        !sp.has('quiz') &&
+        !sp.has('board') &&
+        !sp.has('book') &&
+        !sp.has('visual') &&
+        !sp.has('classes') &&
+        !sp.has('app');
+      if (onLauncher) {
+        const nextUrl =
+          openFolder && openFolder !== 'apollo'
+            ? `${window.location.pathname}?folder=${encodeURIComponent(openFolder)}`
+            : window.location.pathname;
+        if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      }
     } catch {}
   }
 
@@ -3371,9 +3390,9 @@ export function mountLauncher(rootEl, { onOpenDeck, onOpenBook, onOpenLocalPdf, 
       <div class="dash-shell ${mobileSidebarOpen ? 'is-sidebar-open' : ''} ${leftSidebarCollapsed ? 'is-left-collapsed' : ''}">
         <aside class="dash-sidebar" aria-label="Workspace Navigation">
           <div class="dash-brand-head">
-            <img class="dash-brand-logo" src="${logoUrl}" alt="Teacher Space">
+            <img class="dash-brand-logo" src="${logoUrl}" alt="IELTS Du Kích">
             <div class="dash-brand-text">
-              <strong class="dash-brand-name">Teacher Space</strong>
+              <strong class="dash-brand-name">Du Kích Studio</strong>
             </div>
             ${renderAlertsToggleButton({ id: 'launcher-alerts-btn', lang: getLang() })}
             <button type="button" class="dash-collapse-left-btn" data-action="toggle-left-collapse" title="${escapeHtml(getLang() === 'vi' ? 'Thu gọn thanh bên' : 'Collapse sidebar')}" aria-label="Collapse sidebar">

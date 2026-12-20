@@ -21,7 +21,7 @@ function parseHashPage() {
 
 export function mountPdfPresenter(rootEl, book, { onBackToLauncher, session, entry }) {
   document.body.className = 'paper-grid mode-presenter mode-pdf';
-  document.title = `${book.title} - Teacher Space`;
+  document.title = `${book.title} - IELTS Du Kích`;
 
   let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));

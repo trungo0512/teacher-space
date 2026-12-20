@@ -19,7 +19,7 @@ export function mountDocPresenter(rootEl, doc, { onBackToLauncher, session, entr
   const isPptx = format === 'pptx';
 
   document.body.className = `paper-grid mode-presenter mode-pdf mode-doc is-${format}`;
-  document.title = `${doc.title} - Teacher Space`;
+  document.title = `${doc.title} - IELTS Du Kích`;
 
   let activeTheme = applyTheme(getSavedTheme('du-kich'));
   let gridOn = applyGrid(getSavedGrid(true));

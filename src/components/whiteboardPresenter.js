@@ -254,7 +254,7 @@ export function mountWhiteboardPresenter(
   const isOverlay = mode === 'overlay';
   if (!isOverlay) {
     document.body.className = 'paper-grid mode-presenter mode-whiteboard';
-    document.title = 'Whiteboard - Teacher Space';
+    document.title = 'Whiteboard - IELTS Du Kích';
   }
 
   let activeTheme = applyTheme(getSavedTheme('du-kich'));

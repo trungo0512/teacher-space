@@ -1,39 +1,15 @@
 {
-  "name": "teacher-space",
-  "version": "2.1.0",
-  "description": "Teacher-Space - The all-in-one, lightweight, and local workspace that unifies every tool you need to teach and present.",
+  "name": "editorial-study-note-slides",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
-  "author": "Teacher-Space <https://github.com/trungo0512>",
-  "homepage": "https://github.com/trungo0512/teacher-space#readme",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/trungo0512/teacher-space.git"
-  },
-  "bugs": {
-    "url": "https://github.com/trungo0512/teacher-space/issues"
-  },
-  "keywords": [
-    "slides",
-    "presentation",
-    "teaching-tools",
-    "whiteboard",
-    "excalidraw",
-    "pdf-viewer",
-    "vite",
-    "local-first",
-    "education"
-  ],
-  "engines": {
-    "node": ">=18.0.0"
-  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 5288",
     "start": "node server/prodServer.js",
-    "postinstall": "node scripts/postinstall-info.js"
+    "build:core": "node scripts/build-core-release.mjs",
+    "build:seed": "node scripts/prepare-sample-decks.mjs"
   },
   "devDependencies": {
     "vite": "^6.2.0"

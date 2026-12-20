@@ -68,11 +68,11 @@ export const MAIL_PROVIDER_PRESETS = {
 };
 
 const MAIL_VAULT_AAD = Buffer.from('dk-studio-mail-vault-v1', 'utf8');
-const DPAPI_ENTROPY_B64 = Buffer.from('TeacherSpace-MailVault-v1', 'utf8').toString('base64');
+const DPAPI_ENTROPY_B64 = Buffer.from('DuKichStudio-MailVault-v1', 'utf8').toString('base64');
 
 function resolveDefaultVaultDir() {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), '.config');
-  return path.join(base, 'TeacherSpace');
+  return path.join(base, 'DuKichStudio');
 }
 
 function dpapiProtectWindows(rawBuf) {

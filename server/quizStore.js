@@ -356,7 +356,7 @@ export function normalizeQuizData(raw, fallbackTitle = 'Untitled Quiz') {
   const title = cleanStr(src.title, 140) || cleanStr(fallbackTitle, 140) || 'Untitled Quiz';
   const subtitle = cleanStr(src.subtitle, 220);
   const rawQuestions = Array.isArray(src.questions) ? src.questions : [];
-  const questions = rawQuestions.slice(0, 120).map((q, idx) => normalizeQuestion(q, idx));
+  const questions = rawQuestions.slice(0, 300).map((q, idx) => normalizeQuestion(q, idx));
   const settings = src.settings && typeof src.settings === 'object' ? src.settings : {};
 
   return {

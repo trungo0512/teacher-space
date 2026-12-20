@@ -87,7 +87,7 @@ export function showInAppToast(title, body, onClick = null) {
   const content = document.createElement('div');
   content.className = 'dk-toast-body';
   const h = document.createElement('strong');
-  h.textContent = String(title || 'Teacher Space');
+  h.textContent = String(title || 'Du Kích Teacher Space');
   const p = document.createElement('span');
   p.textContent = String(body || '');
   content.append(h, p);
@@ -185,7 +185,7 @@ export function renderAlertsToggleButton({ id = 'alerts-toggle-btn', lang = 'vi'
 
 export async function sendTestNotification(lang = 'vi') {
   const perm = await requestNotificationPermission();
-  const title = lang === 'vi' ? 'Nhắc nhở từ Teacher Space' : 'Teacher Space Reminder';
+  const title = lang === 'vi' ? 'Nhắc nhở từ Du Kích Teacher Space' : 'Du Kích Teacher Space Reminder';
   const body =
     lang === 'vi'
       ? 'Thông báo máy tính đã sẵn sàng! Bạn sẽ nhận nhắc lịch học đúng giờ.'
@@ -211,7 +211,7 @@ export function startReminderScheduler({ onOpenTask, onOpenNote } = {}) {
       if (Number.isNaN(dueMs) || dueMs > nowMs) return task;
 
       changed = true;
-      const title = 'Teacher Space - Reminder';
+      const title = 'Du Kích Teacher Space - Reminder';
       const body = task.noteTitle ? `${task.text} (${task.noteTitle})` : task.text;
       const clickHandler = () => {
         if (task.noteSlug && typeof onOpenNote === 'function') {

@@ -411,7 +411,7 @@ export function createGcalService({ rootDir = process.cwd(), gcalVault } = {}) {
         try {
           const resp = await fetch(feed.icsUrl, {
             method: 'GET',
-            headers: { 'User-Agent': 'TeacherSpace-CalendarSync/1.0' },
+            headers: { 'User-Agent': 'DuKichStudio-CalendarSync/1.0' },
             redirect: 'follow',
             signal: ac.signal
           });

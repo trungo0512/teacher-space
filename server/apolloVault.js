@@ -19,11 +19,11 @@ const LOCAL_DEFAULT_URLS = {
 };
 
 const VAULT_AAD = Buffer.from('dk-studio-apollo-vault-v1', 'utf8');
-const DPAPI_ENTROPY_B64 = Buffer.from('TeacherSpace-ApolloVault-v1', 'utf8').toString('base64');
+const DPAPI_ENTROPY_B64 = Buffer.from('DuKichStudio-ApolloVault-v1', 'utf8').toString('base64');
 
 function resolveDefaultVaultDir() {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), '.config');
-  return path.join(base, 'TeacherSpace');
+  return path.join(base, 'DuKichStudio');
 }
 
 export function maskSecret(secret) {

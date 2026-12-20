@@ -114,7 +114,7 @@ function deterministicShuffle(items, seedStr) {
   return arr;
 }
 
-const QUIZ_AI_PROMPT_VI = `Hay tao 1 bo Quiz IELTS dang JSON thuan (khong kem giai thich ben ngoai code block) dung cho tinh nang Import JSON cua Teacher Space.
+const QUIZ_AI_PROMPT_VI = `Hay tao 1 bo Quiz IELTS dang JSON thuan (khong kem giai thich ben ngoai code block) dung cho tinh nang Import JSON cua Du Kich Studio.
 
 Yeu cau schema bat buoc:
 - Root object gom: "version": 1, "title", "subtitle", "batchConfig": { "mode": "auto", "customBatches": [] } (tuy chon), "questions": [...].
@@ -130,7 +130,7 @@ Yeu cau schema bat buoc:
 - Quy tac gom nhom Auto Batch (quan trong): Cac cau thuoc cung mot bai tap/phan PHAI dung chuoi "instruction" giong het nhau tung ky tu de Batch View tu gom vao 1 khung chung duoi 1 tieu de duy nhat; goi y rieng cua tung cau dat trong "questionText".
 - Chi dung dau gach ngang chuan "-", khong dung em-dash hoac en-dash.`;
 
-const QUIZ_AI_PROMPT_EN = `Generate a pure JSON IELTS Quiz (no prose outside the JSON block) ready for Teacher Space's Import JSON feature.
+const QUIZ_AI_PROMPT_EN = `Generate a pure JSON IELTS Quiz (no prose outside the JSON block) ready for Du Kich Studio's Import JSON feature.
 
 Required schema:
 - Root object: { "version": 1, "title": "...", "subtitle": "...", "batchConfig": { "mode": "auto", "customBatches": [] }, "questions": [...] } ("batchConfig" is optional).

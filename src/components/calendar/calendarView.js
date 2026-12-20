@@ -2055,7 +2055,6 @@ export function mountCalendarView(
   }
 
   function renderSidePanelHtml(byDateMap, lang) {
-    if (!isFull) return '';
     const dayEvents = byDateMap.get(selectedDate) || [];
     const hourGroups = groupItemsByHour(dayEvents);
 
@@ -2145,6 +2144,7 @@ export function mountCalendarView(
 
     const monthNames = lang === 'en' ? MONTH_NAMES_EN : MONTH_NAMES_VI;
     const weekdays = lang === 'en' ? WEEKDAYS_EN : WEEKDAYS_VI;
+    const compactWeekdays = lang === 'en' ? weekdays.map((day) => day.slice(0, 3)) : ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
     const baseYear = parsedToday.year;
     const yearOptions = Array.from({ length: 7 }, (_, idx) => {
       const y = baseYear - 2 + idx;
@@ -2218,7 +2218,12 @@ export function mountCalendarView(
           </div>
 
           <div class="cal-weekdays" aria-hidden="true">
-            ${weekdays.map((wd) => `<div class="cal-weekday-cell">${escapeHtml(wd)}</div>`).join('')}
+            ${weekdays.map((day, index) => `
+              <div class="cal-weekday-cell">
+                <span class="cal-weekday-full">${escapeHtml(day)}</span>
+                <span class="cal-weekday-compact">${escapeHtml(compactWeekdays[index])}</span>
+              </div>
+            `).join('')}
           </div>
 
           <div class="cal-month-grid" role="grid" aria-label="${escapeHtml(monthNames[viewMonth])} ${viewYear}">
@@ -2345,7 +2350,8 @@ export function mountCalendarView(
         selectDate(iso);
       });
 
-      cellEl.addEventListener('dblclick', () => {
+      cellEl.addEventListener('dblclick', (event) => {
+        if (event.sourceCapabilities?.firesTouchEvents || !window.matchMedia('(any-hover: hover)').matches) return;
         if (!isPastDate(iso)) openCreateModal(iso);
       });
 
@@ -2356,7 +2362,8 @@ export function mountCalendarView(
         }
       });
 
-      cellEl.addEventListener('mouseenter', () => {
+      cellEl.addEventListener('pointerenter', (event) => {
+        if (event.pointerType !== 'mouse') return;
         if (dayEvents.length > 0) {
           showPopoverForCell(cellEl, iso, dayEvents);
         } else {
@@ -2364,7 +2371,7 @@ export function mountCalendarView(
         }
       });
 
-      cellEl.addEventListener('mouseleave', () => {
+      cellEl.addEventListener('pointerleave', () => {
         hidePopover();
       });
     });

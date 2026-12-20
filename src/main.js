@@ -17,6 +17,7 @@ import { closeWhiteboardOverlay } from './components/whiteboardOverlay.js';
 import { createApolloCopilot } from './components/apolloCopilot.js';
 import { mountStudyCalendar } from './components/calendar/studyCalendar.js';
 import { startReminderScheduler } from './lib/notifications.js';
+import { startDesktopUpdateCheck } from './components/desktopUpdaterBanner.js';
 
 const appRoot = document.getElementById('app');
 let cleanupCurrent = null;
@@ -399,6 +400,7 @@ async function bootApp() {
   });
   window.addEventListener('popstate', route);
   route();
+  startDesktopUpdateCheck();
 }
 
 bootApp();

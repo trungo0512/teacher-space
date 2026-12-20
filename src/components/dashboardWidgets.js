@@ -1,5 +1,5 @@
 /**
- * Section A: Fixed 3-Card Adaptive Light/Dark Widgets (Teacher Space)
+ * Section A: Fixed 3-Card Adaptive Light/Dark Widgets (Du Kich Studio)
  * - 1 single row (span 2 + span 1 + span 1 = 4 columns):
  *   1. Combined HCMC Weather + Studio Clock (2-col @shofik_hasan Bento Widget UI + Dual Light/Dark Glass Icons)
  *   2. Quick To-Do (Editorial Things-style checklist with progress bar & bottom quick-add)
@@ -18,11 +18,24 @@ import {
   deleteTodo as deleteSharedTodo
 } from '../lib/todos.js';
 
-const STORAGE_WEATHER_KEY = 'dk_hcmc_weather_v3';
+const STORAGE_WEATHER_KEY = 'dk_hcmc_weather_v4';
 
 const WEATHER_TTL_MS = 15 * 60 * 1000;
 const HCMC_API_URL =
-  'https://api.open-meteo.com/v1/forecast?latitude=10.8231&longitude=106.6297&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,uv_index,is_day&hourly=temperature_2m,precipitation,precipitation_probability,uv_index&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=Asia%2FHo_Chi_Minh&forecast_days=2';
+  'https://api.open-meteo.com/v1/forecast?latitude=10.8231&longitude=106.6297&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,cloud_cover,weather_code,wind_speed_10m,uv_index,is_day&hourly=temperature_2m,precipitation,precipitation_probability,uv_index&daily=temperature_2m_max,temperature_2m_min,uv_index_max&timezone=Asia%2FHo_Chi_Minh&forecast_days=2';
+
+function filterOpenMeteoTropicalCode(rawCode, precipMm = 0, cloudCover = 50) {
+  const c = Number(rawCode);
+  const precip = Number(precipMm) || 0;
+  const cloud = Number(cloudCover) || 0;
+  if (((c >= 51 && c <= 57) || c === 61 || c === 80) && (precip < 0.5 || (precip < 1.0 && cloud < 75))) {
+    if (cloud >= 85) return 3;
+    if (cloud >= 40) return 2;
+    if (cloud >= 15) return 1;
+    return 0;
+  }
+  return c;
+}
 
 const WEATHER_FX_CYCLE = [
   'live',
@@ -153,7 +166,7 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
   } catch {}
 
   function readWidgetTodos() {
-    const lang = typeof getLang === 'function' ? getLang() : 'vi';
+    const lang = typeof getLang === 'function' ? getLang() : 'en';
     return loadSharedTodos(lang);
   }
   let todoItems = readWidgetTodos();
@@ -221,7 +234,11 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
       wind: Math.round(Number(cur.wind_speed_10m ?? 9)),
       uv: Number(cur.uv_index ?? daily.uv_index_max?.[0] ?? 4).toFixed(1),
       rainProb: Number.isFinite(rainProbNow) ? Math.max(0, Math.min(100, rainProbNow)) : 0,
-      code: Number(cur.weather_code ?? 2),
+      code: filterOpenMeteoTropicalCode(
+        cur.weather_code ?? 2,
+        Number(cur.precipitation ?? 0),
+        Number(cur.cloud_cover ?? 50)
+      ),
       isDay: cur.is_day !== 0
     };
   }
@@ -235,11 +252,26 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
     fetchInFlight = true;
     weatherState.status = weatherState.data ? 'ready' : 'loading';
     try {
-      const resp = await fetch(HCMC_API_URL, { cache: 'no-store' });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const parsed = extractWeatherSummary(json);
-      if (!parsed) throw new Error('Invalid Open-Meteo payload');
+      let parsed = null;
+      try {
+        const localResp = await fetch(force ? '/@api/weather/hcmc?force=1' : '/@api/weather/hcmc', {
+          cache: 'no-store'
+        });
+        if (localResp.ok) {
+          const localJson = await localResp.json();
+          if (localJson?.weather && Number.isFinite(Number(localJson.weather.temp))) {
+            parsed = localJson.weather;
+          }
+        }
+      } catch {}
+
+      if (!parsed) {
+        const resp = await fetch(HCMC_API_URL, { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+        parsed = extractWeatherSummary(json);
+      }
+      if (!parsed) throw new Error('Invalid weather payload');
       weatherState = {
         status: 'ready',
         fetchedAt: Date.now(),
@@ -296,7 +328,7 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
 
   function renderWeatherClockCard() {
     const w = weatherState.data;
-    const lang = typeof getLang === 'function' ? getLang() : 'vi';
+    const lang = typeof getLang === 'function' ? getLang() : 'en';
     const clk = getHcmcClockParts(lang);
     const temp = Number.isFinite(w?.temp) ? w.temp : 28;
 
@@ -346,7 +378,7 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
   }
 
   function renderTodoCard() {
-    const lang = typeof getLang === 'function' ? getLang() : 'vi';
+    const lang = typeof getLang === 'function' ? getLang() : 'en';
     const clk = getHcmcClockParts(lang);
     const pendingCount = todoItems.filter((it) => !it.done).length;
     const countLabel =
@@ -401,7 +433,7 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
   }
 
   function renderClassesStatsCard() {
-    const isVi = (typeof getLang === 'function' ? getLang() : 'vi') === 'vi';
+    const isVi = (typeof getLang === 'function' ? getLang() : 'en') === 'vi';
     const clsSub = !statsState.loaded
       ? (isVi ? 'Đang tải...' : 'Loading...')
       : statsState.activeCount > 0
@@ -470,7 +502,7 @@ export function createDashboardWidgets({ getLang, onOpenClasses, onOpenTasks } =
     if (!boundRoot) return;
     const sec = boundRoot.querySelector('[data-dw-section]');
     if (!sec) return;
-    const lang = typeof getLang === 'function' ? getLang() : 'vi';
+    const lang = typeof getLang === 'function' ? getLang() : 'en';
     const clk = getHcmcClockParts(lang);
     sec.querySelectorAll('[data-dw-clock-time12]').forEach((el) => {
       if (el.textContent !== clk.time12) el.textContent = clk.time12;

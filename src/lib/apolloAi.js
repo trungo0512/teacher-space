@@ -26,10 +26,11 @@ export const APOLLO_PROVIDERS = {
   ollama: {
     id: 'ollama',
     label: 'Ollama (Local AI)',
-    defaultModel: 'llama3.2',
+    defaultModel: 'qwen2.5:7b',
     defaultBaseUrl: 'http://127.0.0.1:11434/v1',
-    models: ['llama3.2', 'qwen2.5:14b', 'gemma3:12b', 'deepseek-r1:8b'],
+    models: ['qwen2.5:7b', 'llama3.2', 'qwen2.5:14b', 'gemma3:12b', 'deepseek-r1:8b'],
     modelOptions: [
+      { id: 'qwen2.5:7b', hint: 'Recommended - Strong Vietnamese & tool calling' },
       { id: 'llama3.2', hint: 'Fast general local model' },
       { id: 'qwen2.5:14b', hint: 'Strong multilingual & IELTS helper' },
       { id: 'gemma3:12b', hint: 'Google Gemma local weights' },

@@ -186,14 +186,16 @@ export async function deleteMailMessage(uid, folder = 'inbox') {
   });
 }
 
-export async function sendMailMessage({ to, subject, body, inReplyTo = '', attachments = [], accountId = '' }) {
+export async function sendMailMessage({ to, cc = '', subject, body, html = '', inReplyTo = '', attachments = [], accountId = '' }) {
   const data = await requestJson('/@api/mail/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       to: String(to || '').trim(),
+      cc: String(cc || '').trim(),
       subject: sanitizeNoDashes(subject || ''),
       body: sanitizeNoDashes(body || ''),
+      html: typeof html === 'string' ? html : '',
       inReplyTo: String(inReplyTo || '').trim(),
       attachments: Array.isArray(attachments) ? attachments : [],
       accountId: String(accountId || '')

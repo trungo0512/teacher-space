@@ -7,11 +7,11 @@ import path from 'node:path';
 export const MAX_GCAL_FEEDS = 2;
 
 const GCAL_VAULT_AAD = Buffer.from('dk-studio-gcal-vault-v1', 'utf8');
-const DPAPI_ENTROPY_B64 = Buffer.from('TeacherSpace-GcalVault-v1', 'utf8').toString('base64');
+const DPAPI_ENTROPY_B64 = Buffer.from('DuKichStudio-GcalVault-v1', 'utf8').toString('base64');
 
 function resolveDefaultVaultDir() {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), '.config');
-  return path.join(base, 'TeacherSpace');
+  return path.join(base, 'DuKichStudio');
 }
 
 function dpapiProtectWindows(rawBuf) {

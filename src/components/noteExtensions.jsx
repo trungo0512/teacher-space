@@ -56,7 +56,7 @@ export const FontSize = Extension.create({
   }
 });
 
-// Custom fontFamily attribute layered onto TextStyle for 2-font Teacher Space selector
+// Custom fontFamily attribute layered onto TextStyle for 2-font Du Kich Studio selector
 export const FontFamily = Extension.create({
   name: 'fontFamily',
   addOptions() {

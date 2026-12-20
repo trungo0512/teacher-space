@@ -1,0 +1,183 @@
+name: Release Teacher Space (Core & Desktop Installers)
+
+on:
+  push:
+    tags:
+      - 'core-v*'
+      - 'app-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.1)'
+        required: true
+        default: '1.0.0'
+      release_notes:
+        description: 'Short English release summary shown to teachers'
+        required: false
+        default: 'Bug fixes and workspace improvements.'
+      build_installers:
+        description: 'Build Windows .exe and macOS .dmg installers'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-core:
+    name: Build Cross-Platform Core Bundle
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      build_installers: ${{ steps.meta.outputs.build_installers }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#core-v}"
+            VER="${VER#app-v}"
+            if [[ "${TAG}" == app-v* ]]; then
+              BUILD_INST="true"
+            else
+              BUILD_INST="false"
+            fi
+          else
+            VER="${{ inputs.version }}"
+            BUILD_INST="${{ inputs.build_installers }}"
+            if [[ "${BUILD_INST}" == "true" ]]; then
+              TAG="app-v${VER}"
+            else
+              TAG="core-v${VER}"
+            fi
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_installers=${BUILD_INST}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Core archive and English sample library
+        env:
+          CORE_VERSION: ${{ steps.meta.outputs.version }}
+          CORE_TAG: ${{ steps.meta.outputs.tag }}
+          CORE_NOTES: ${{ inputs.release_notes || format('Teacher Space update v{0}.', steps.meta.outputs.version) }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          npm run build:core
+          npm run build:seed
+
+      - name: Upload Core artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: teacher-space-core
+          path: |
+            release-out/teacher-space-core.zip
+            release-out/latest-core.json
+            release-out/core-staging
+            release-out/seed-decks
+
+      - name: Publish Core assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Teacher Space ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-out/teacher-space-core.zip
+            release-out/latest-core.json
+
+  build-desktop:
+    name: Build Desktop Installer (${{ matrix.label }})
+    needs: build-core
+    if: needs.build-core.outputs.build_installers == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows-x64
+            os: windows-latest
+            node_version: '22.14.0'
+            node_url: 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-win-x64.zip'
+            bundle_args: '--bundles nsis'
+          - label: macOS-arm64
+            os: macos-latest
+            node_version: '22.14.0'
+            node_url: 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-darwin-arm64.tar.gz'
+            bundle_args: '--bundles dmg'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download Core and Seed artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: teacher-space-core
+          path: release-out
+
+      - name: Stage seed core and English sample decks
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/resources/runtime
+          mkdir -p desktop/src-tauri/resources/seed/core
+          mkdir -p desktop/src-tauri/resources/seed/decks
+          cp -R release-out/core-staging/. desktop/src-tauri/resources/seed/core/
+          cp -R release-out/seed-decks/. desktop/src-tauri/resources/seed/decks/
+
+      - name: Download portable Node.js (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\node-win.zip"
+          Invoke-WebRequest -Uri "${{ matrix.node_url }}" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\node-win" -Force
+          $nodeExe = Get-ChildItem -Path "$env:RUNNER_TEMP\node-win" -Recurse -Filter "node.exe" | Select-Object -First 1
+          Copy-Item -Path $nodeExe.FullName -Destination "desktop\src-tauri\resources\runtime\node.exe" -Force
+
+      - name: Download portable Node.js (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          curl -fsSL "${{ matrix.node_url }}" -o /tmp/node-mac.tar.gz
+          mkdir -p /tmp/node-mac
+          tar -xzf /tmp/node-mac.tar.gz -C /tmp/node-mac
+          NODE_BIN=$(find /tmp/node-mac -type f -path "*/bin/node" | head -n 1)
+          cp "$NODE_BIN" desktop/src-tauri/resources/runtime/node
+          chmod +x desktop/src-tauri/resources/runtime/node
+
+      - name: Install Tauri CLI
+        run: npm install --no-save @tauri-apps/cli@2
+
+      - name: Generate desktop app icons
+        working-directory: desktop
+        run: npx tauri icon ../assets/images/logo-dark.png
+
+      - name: Build Tauri installer
+        working-directory: desktop
+        run: npx tauri build ${{ matrix.bundle_args }}
+
+      - name: Upload installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build-core.outputs.tag }}
+          files: |
+            desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/dmg/*.dmg

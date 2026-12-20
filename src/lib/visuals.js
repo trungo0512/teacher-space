@@ -758,7 +758,7 @@ export function createDefaultCanvasData(templateId) {
         initials: 'LN',
         rating: 5,
         quote: '"I have tried several IELTS classes before, but this system feels completely different in clarity. Every lesson is practical, the feedback is direct, and my Speaking confidence jumped within the first month."',
-        footerUrl: 'teacher-space.local'
+        footerUrl: 'ieltsdukich.com'
       };
     case 'testimonial-echo':
       return {

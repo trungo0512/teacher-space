@@ -1,26 +1,8 @@
+import { ImapFlow } from 'imapflow';
+import { simpleParser } from 'mailparser';
+import nodemailer from 'nodemailer';
 import { stripDashes } from './apolloStore.js';
 import { normalizeMailConfigMeta } from './mailVault.js';
-
-let cachedMailPackages = null;
-
-async function loadMailPackages() {
-  if (cachedMailPackages) return cachedMailPackages;
-  try {
-    const [imapMod, parserMod, mailerMod] = await Promise.all([
-      import('imapflow'),
-      import('mailparser'),
-      import('nodemailer')
-    ]);
-    cachedMailPackages = {
-      ImapFlow: imapMod.ImapFlow || imapMod.default?.ImapFlow || imapMod.default,
-      simpleParser: parserMod.simpleParser || parserMod.default?.simpleParser || parserMod.default,
-      nodemailer: mailerMod.default || mailerMod
-    };
-    return cachedMailPackages;
-  } catch {
-    throw new Error('Mail features require a one-time "npm install" inside the teacher-space folder.');
-  }
-}
 
 const CACHE_TTL_MS = 180000;
 const MSG_CACHE_TTL_MS = 600000;
@@ -154,8 +136,7 @@ async function resolveMailboxPath(imap, folderKey = 'inbox') {
   return 'INBOX';
 }
 
-async function createImapClient(creds) {
-  const { ImapFlow } = await loadMailPackages();
+function createImapClient(creds) {
   return new ImapFlow({
     host: creds.imapHost,
     port: Number(creds.imapPort) || 993,
@@ -171,8 +152,7 @@ async function createImapClient(creds) {
   });
 }
 
-async function createSmtpTransport(creds) {
-  const { nodemailer } = await loadMailPackages();
+function createSmtpTransport(creds) {
   const port = Number(creds.smtpPort) || 465;
   return nodemailer.createTransport({
     host: creds.smtpHost,
@@ -225,7 +205,7 @@ export function createMailService({ mailVault }) {
       return pooledClient;
     }
     closePooledClient();
-    const client = await createImapClient(creds);
+    const client = createImapClient(creds);
     client.on('error', () => {
       if (pooledClient === client) closePooledClient();
     });
@@ -306,14 +286,14 @@ export function createMailService({ mailVault }) {
 
   const testConnection = async (overridePayload = null) => {
     const creds = resolveActiveCreds(overridePayload);
-    const imap = await createImapClient(creds);
+    const imap = createImapClient(creds);
     try {
       await imap.connect();
       const lock = await imap.getMailboxLock('INBOX');
       lock.release();
       await imap.logout().catch(() => {});
 
-      const smtp = await createSmtpTransport(creds);
+      const smtp = createSmtpTransport(creds);
       await smtp.verify();
       return {
         ok: true,
@@ -462,7 +442,6 @@ export function createMailService({ mailVault }) {
         throw new Error(`Email #${uid} was not found.`);
       }
 
-      const { simpleParser } = await loadMailPackages();
       const parsed = await simpleParser(fetched.source);
       const fromObj = parsed.from?.value?.[0] || fetched.envelope?.from?.[0] || {};
       const toList = (parsed.to?.value || []).map((t) => t.address).filter(Boolean);
@@ -531,7 +510,6 @@ export function createMailService({ mailVault }) {
       if (!fetched || !fetched.source) {
         throw new Error(`Email #${uid} was not found.`);
       }
-      const { simpleParser } = await loadMailPackages();
       const parsed = await simpleParser(fetched.source);
       const rawAtts = Array.isArray(parsed.attachments) ? parsed.attachments : [];
       const target = rawAtts[idx];
@@ -628,11 +606,20 @@ export function createMailService({ mailVault }) {
     }
   };
 
-  const sendMessage = async ({ to, subject, text, inReplyTo = '', attachments = [], accountId = '' } = {}) => {
+  const sendMessage = async ({ to, cc = '', subject, text, html = '', inReplyTo = '', attachments = [], accountId = '' } = {}) => {
     const creds = resolveActiveCreds(null, accountId);
     const cleanTo = String(to || '').trim();
+    const cleanCc = String(cc || '')
+      .split(/[,;]+/)
+      .map((item) => item.trim())
+      .filter((item) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item))
+      .join(', ');
     const cleanSubject = stripDashes(String(subject || '')).trim().slice(0, 200);
     const cleanBody = stripDashes(String(text || '')).trim().slice(0, 16000);
+    const cleanHtml = String(html || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .trim()
+      .slice(0, 48000);
 
     if (!cleanTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTo)) {
       throw new Error('Please provide a valid recipient email address.');
@@ -640,7 +627,7 @@ export function createMailService({ mailVault }) {
     if (!cleanSubject) {
       throw new Error('Email subject cannot be empty.');
     }
-    if (!cleanBody) {
+    if (!cleanBody && !cleanHtml) {
       throw new Error('Email body cannot be empty.');
     }
 
@@ -666,7 +653,7 @@ export function createMailService({ mailVault }) {
       }
     }
 
-    const smtp = await createSmtpTransport(creds);
+    const smtp = createSmtpTransport(creds);
     const fromHeader = creds.displayName ? `"${creds.displayName.replace(/"/g, '')}" <${creds.email}>` : creds.email;
     const mailOptions = {
       from: fromHeader,
@@ -674,6 +661,12 @@ export function createMailService({ mailVault }) {
       subject: cleanSubject,
       text: cleanBody
     };
+    if (cleanCc) {
+      mailOptions.cc = cleanCc;
+    }
+    if (cleanHtml) {
+      mailOptions.html = cleanHtml;
+    }
     if (mailAttachments.length > 0) {
       mailOptions.attachments = mailAttachments;
     }
