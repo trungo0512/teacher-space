@@ -176,7 +176,7 @@ jobs:
 
       - name: Generate desktop app icons
         working-directory: desktop
-        run: npx tauri icon ../assets/images/logo-dark.png
+        run: npx tauri icon ./app-icon.png
 
       - name: Build Tauri installer
         working-directory: desktop
