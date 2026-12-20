@@ -1,88 +1,34 @@
-# DK Teacher Space (`teacher-space`)
+# DK Teacher Space
 
-**The all-in-one, lightweight, AI-first local workspace that unifies every tool you need to teach, plan, write, and present.**
+A local-first desktop workspace for teachers. Run slide decks, interactive quizzes, A4 notes, whiteboards, class rosters, calendar, mail, and AI assistance on your own computer, with no subscriptions or cloud lock-in.
 
 [![License: Non-Commercial](https://img.shields.io/badge/License-Non--Commercial-red.svg)](LICENSE)
 [![Built with Vite](https://img.shields.io/badge/Vite-6.x-646CFF.svg)](https://vite.dev/)
-[![Local First](https://img.shields.io/badge/Storage-Local%20First-2E7D32.svg)](#project-structure)
+[![Local First](https://img.shields.io/badge/Storage-Local%20First-2E7D32.svg)](#security--local-data)
 
-No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 notes, interactive quizzes, class rosters, emails, documents, and whiteboards live locally on your machine and run directly in your browser on `http://localhost:5288/`.
-
-![DK Teacher Space Apollo AI-First Workspace](docs/screenshots/launcher.png)
-
----
-
-## What's new in 2.2.2
-
-- **Native Desktop App (Windows & macOS):** Install once via `.exe` (Windows) or `.dmg` (macOS) with bundled Node.js runtime, full English starter templates, and automatic in-app updates via GitHub Releases.
-- **English Default UI:** Clean English default interface with instant 1-click EN / VN switching.
-- **Presenter, Quiz Editor, Planning & Mail:** All v2.1.0 improvements plus updated Mail, Calendar, and Apollo workspace enhancements.
-
-## Key Features
-
-- **Apollo AI-First Home & Resizable Right Panel (`Ctrl+J`)**:
-  - Minimalist chat workspace with a sleek composer (`+ New`, `Auto` / `Manual` Mode dropdown, active model status, and quick Configure icon).
-  - Collapsible, horizontally resizable right panel switching seamlessly across **Conversations**, **Artifact** previews, and **Workspace** tools.
-  - **Auto Memory** saves preferences and rules naturally with a subtle inline 1-click **Undo**, configurable inside the unified **Settings** hub (`AI & Assistant`, `Mail`, `Appearance`, `Memory & Notes`, `Archive & History`).
-  - Supports **Google Gemini / Gemma**, **OpenAI**, **Anthropic Claude**, and **Local AI (Ollama / LM Studio / Custom OpenAI-compatible)** with automatic background Ollama startup when installed.
-- **Interactive Quizzes with Batch View & Auto/Custom Batch**:
-  - Paper-exam **Batch View** groups all same-type questions on one screen with 2-level **Auto Batch** clustering (question type + identical `instruction` header) and **Custom Batch** drag-and-drop / split controls.
-  - One-click **Check Batch** grading with a score banner and auto-exclusive **Answer & Explanation** accordions (opening one explanation closes any other), plus Student Host single-question view support.
-- **Minimalistic A4 Word Editor, Export & Import**:
-  - Paginated A4 TipTap editor with Outline/Pages sidebar, floating toolbar, callout boxes, tables, KaTeX math, **Export to print-ready PDF or per-page PNG batch**, and **`.docx` import**.
-- **Built-in Mail Workspace (Up to 2 Mailboxes)**:
-  - Unified Inbox, Sent, Drafts, Scheduled, and Archive folders with compact mailbox switching, attachment viewer/download, and **Apollo AI Summarize / Reply / Polish** with mandatory 1-click Send approval.
-- **Agenda Calendar & 1-Click Google Calendar Sync**:
-  - Local calendar and to-do tracker with optional 1-click read-only **Google Calendar** sync (180-day default range or custom start date; never writes back to Google).
-- **Editorial 16:9 Slide Deck & Slide Studio (`E`)**:
-  - 10 structured layouts on a toggleable graph-paper canvas (`G`), animated highlighter sweeps, docked live editor, and drag-to-reorder slides.
-- **Classes (Attendance, Homework & Tuition Tracking), Documents Presenter (`Docs`) & Whiteboard (`Board`)**:
-  - Multi-class student rosters (`data/` excluded from Git) with class-level **Attendance** (`On time / Late / Absent`), **Homework** (`On time / Late / Unsubmitted`), and **Tuition** (`Paid / Unpaid / Overdue` with default class fee, collection summary, and 1-click Mark Paid), batch check-in drawer, and per-student collapsible `See more` history accordions; fullscreen PDF / `.docx` / `.doc` / `.pptx` viewer; and infinite Excalidraw canvas with KaTeX Formula (`K`), 3D Solid Geometry (`J`), Function Plotter (`Y`), and Charts (`B`).
-- **Color Palettes (Light & Dark) & Bilingual UI (`EN / VN`)**:
-  - Instant switching across 5 palettes (`Lucky Charm`, `Summer Vibe`, `Deep Lake`, `Starry Night`, `Neon Tokyo`) and English / Vietnamese UI.
-
-<p>
-  <img src="docs/screenshots/quiz-batch.png" alt="Quiz Batch View with Shared Instruction and Accordion" width="49%" />
-  <img src="docs/screenshots/word-editor.png" alt="Minimalistic A4 Word Editor" width="49%" />
-</p>
-
-<p>
-  <img src="docs/screenshots/slide-deck.png" alt="Editorial 16:9 Slide Deck" width="49%" />
-  <img src="docs/screenshots/classes.png" alt="Classes and Students Workspace" width="49%" />
-</p>
-
-<p>
-  <img src="docs/screenshots/whiteboard.png" alt="Whiteboard Infinite Canvas" width="49%" />
-</p>
-
----
-
-## Security & Privacy
-
-DK Teacher Space isolates credentials, personal emails, and classroom records from Git and plain browser storage:
-
-- **Encrypted Vaults Outside the Repo**: Saved AI keys, Mail App Passwords, and Google Calendar ICS links are never stored inside this project folder or `localStorage`. Vault files live in your OS user data directory (`%LOCALAPPDATA%\TeacherSpace\` on Windows, `~/.config/TeacherSpace/` on macOS/Linux) encrypted with `AES-256-GCM` wrapped by Windows DPAPI (`CurrentUser`) or a `0o600` keyfile on macOS/Linux.
-- **Same-Origin Local Guard & Redaction**: Local APIs (`/@api/*`) enforce `localhost:5288` Host/Origin/Sec-Fetch checks, a per-session `X-DK-Session-Token`, SSRF checks on custom AI URLs, and automatic redaction of secret patterns in error logs.
-- **Strict Explicit Send / Sync Controls**: Apollo AI requires 1-click confirmation before sending emails even when set to `Auto` mode; Google Calendar sync is strictly read-only.
-- **Git-Ignored Personal Data**: `.gitignore` excludes `data/` (classes, students, Apollo sessions/memories, mail archive), `.env*`, `*.key`, `*.enc`, and vault files.
+![DK Teacher Space Workspace](docs/screenshots/launcher.png)
 
 ---
 
 ## Quick Start
 
-### 1. Download the Desktop App (Recommended for Teachers)
+### 1. Desktop App (Windows & macOS)
 
-Download the latest installer from **[GitHub Releases](https://github.com/trungo0512/teacher-space/releases/latest)** (`.exe` for Windows, `.dmg` for macOS) and install it like any regular app. No Node.js, Git, or terminal setup is required, and future updates install automatically inside the app while keeping all your lessons safe in `Documents/DKTeacherSpace`.
+Download the latest installer from **[GitHub Releases](https://github.com/trungo0512/teacher-space/releases/latest)**:
+- **Windows:** `DK.Teacher.Space_*_x64-setup.exe`
+- **macOS (Apple Silicon):** `DK.Teacher.Space_*_aarch64.dmg`
 
-> **First-time Windows / macOS security warning:** Because DK Teacher Space is a free open-source project without a paid code-signing certificate yet, your computer may display an unrecognized-app warning the first time you open the installer:
-> - **Windows (SmartScreen):** Click **More info** -> **Run anyway**.
-> - **macOS (Gatekeeper):** Open **System Settings** -> **Privacy & Security** -> scroll down and click **Open Anyway**.
+Install once and launch like any regular app. No Node.js, Git, or terminal commands are needed. Your lessons, notes, and quizzes live in `Documents/DKTeacherSpace`, and future updates install inside the app automatically.
+
+> **First-time OS security prompt:** Because this open-source app is not yet signed with a paid developer certificate, your operating system will warn you the first time you open the installer:
+> - **Windows:** Click **More info** -> **Run anyway**.
+> - **macOS:** Open **System Settings** -> **Privacy & Security** -> click **Open Anyway**.
 >
-> You only need to allow this **once**. All future in-app updates happen automatically without triggering the warning again.
+> You only do this once. Future in-app updates do not trigger the warning again.
 
-### 2. Advanced Users or Local AI Agents
+### 2. Run from Source or with a Local AI Agent
 
-If you want to customize the source code, run from Git, or let a local AI coding agent (**Antigravity, Claude Code, Cursor, Codex, or Windsurf**) handle setup for you:
+For developers who want to edit the source code:
 
 ```bash
 git clone https://github.com/trungo0512/teacher-space.git
@@ -92,22 +38,57 @@ npm run build
 npm start
 ```
 
-Or simply hand this repository to your local AI agent and ask:
+Or hand this repo to a local coding agent (**Antigravity, Claude Code, Cursor, Codex, or Windsurf**) and ask:
 
-> *"Clone `https://github.com/trungo0512/teacher-space.git`, read `SETUP_AGENT.md`, and set up DK Teacher Space locally for me."*
+> *"Clone `https://github.com/trungo0512/teacher-space.git`, read `SETUP_AGENT.md`, and set up DK Teacher Space locally."*
+
+---
+
+## What's Included
+
+- **Slides & Documents:** Present 16:9 lesson decks, PDFs, Word (`.docx`, `.doc`), and PowerPoint (`.pptx`) files with pen, laser, highlighter, and spotlight tools.
+- **Interactive Quizzes:** Run single-question or paper-exam batch quizzes with instant grading and per-option explanations.
+- **A4 Notes:** Write handouts and lesson plans with tables and KaTeX math, import `.docx` files, and export to PDF or PNG.
+- **Whiteboard:** Infinite Excalidraw canvas with math formulas, 3D solid geometry, function graphs, and charts.
+- **Classes & Calendar:** Track attendance, homework, and tuition by class, alongside a local agenda with optional read-only Google Calendar sync.
+- **Mail:** Connect up to two IMAP/SMTP mailboxes with AI draft help and required confirmation before sending.
+- **AI Assistant (Apollo):** Works with Gemini, OpenAI, Claude, or local models via Ollama (started automatically when installed).
+- **Languages & Themes:** English by default with a 1-click Vietnamese toggle and 5 light/dark color palettes.
+
+<p>
+  <img src="docs/screenshots/quiz-batch.png" alt="Quiz Batch View" width="49%" />
+  <img src="docs/screenshots/word-editor.png" alt="A4 Word Editor" width="49%" />
+</p>
+
+<p>
+  <img src="docs/screenshots/slide-deck.png" alt="Slide Deck Presenter" width="49%" />
+  <img src="docs/screenshots/classes.png" alt="Classes and Students" width="49%" />
+</p>
+
+<p>
+  <img src="docs/screenshots/whiteboard.png" alt="Infinite Whiteboard" width="49%" />
+</p>
+
+---
+
+## Security & Local Data
+
+- **Local files only:** Decks, notes, quizzes, and class records stay on your machine (`Documents/DKTeacherSpace` in the desktop app, or inside the repo when running from source).
+- **Encrypted vaults outside the project:** AI keys, mail passwords, and Google Calendar links are encrypted with `AES-256-GCM` (wrapped by Windows DPAPI or a `0o600` keyfile on macOS/Linux) in your OS app-data folder, never in `localStorage` or Git.
+- **Localhost API guard:** Local endpoints enforce `localhost` / `127.0.0.1` origin checks, a per-session token, and secret redaction in error logs.
+- **Explicit actions:** AI never sends mail without confirmation, and Google Calendar sync is strictly read-only.
 
 ---
 
 ## Optional Add-Ons
 
-All core tools (Apollo Cloud AI, Slides, Word Editor, Quizzes, Classes, Agenda, Whiteboard) work right away. Install any of the following only if you want that capability:
+Everything works out of the box. Install these only if you need them:
 
-| Add-On | What It Unlocks | How to Enable |
+| Tool | What it adds | Where to get it |
 |---|---|---|
-| **Ollama** *(Recommended for free Local AI)* | Run private AI models offline at zero API cost; DK Teacher Space auto-starts Ollama automatically when installed | Download from [ollama.com](https://ollama.com/) and pull a model (for example `ollama pull qwen2.5:7b`) |
-| **`npm install` packages** | Enables built-in **Mail Workspace** (IMAP/SMTP via `imapflow` & `nodemailer`) and Vite source rebuilds | Run `npm install` once inside the `teacher-space` folder |
-| **LibreOffice** | Pixel-accurate `.doc` and `.pptx` slide conversion inside Documents Presenter | Install [LibreOffice](https://www.libreoffice.org/) (free; PDF and `.docx` already work out of the box) |
-| **Chrome or Microsoft Edge** | Crisp A4 PDF export from Word Editor | Detected automatically on Windows / macOS |
+| **Ollama** | Free offline local AI models (auto-started by the app) | [ollama.com](https://ollama.com/) |
+| **LibreOffice** | Converts `.doc` and `.pptx` files in Documents Presenter (PDF and `.docx` already work natively) | [libreoffice.org](https://www.libreoffice.org/) |
+| **Chrome or Edge** | Direct PDF export from A4 Notes | Detected automatically |
 
 ---
 
@@ -115,14 +96,14 @@ All core tools (Apollo Cloud AI, Slides, Word Editor, Quizzes, Classes, Agenda, 
 
 | Context | Key | Action |
 |---|---|---|
-| **Global / Editor** | `Ctrl+J` | Open / Minimize Apollo AI Assistant |
-| **Dashboard / Sidebar** | `Ctrl+K` | Focus Quick Search |
+| **Global** | `Ctrl+J` | Toggle Apollo AI panel |
+| **Library** | `Ctrl+K` | Quick search |
 | **Slides / Docs** | `←` / `→` | Previous / Next slide or page |
-| **Slides / Docs** | `G` / `F` | Toggle Graph Grid / Fullscreen |
-| **Slides** | `E` | Open / Close Slide Studio Editor |
-| **Teacher Tools** | `V` / `L` / `P` / `R` / `T` / `H` / `S` | Hand / Laser / Pen / Box / Text / Highlighter / Spotlight |
-| **Whiteboard STEM** | `K` / `J` / `Y` / `B` | KaTeX Formula / 3D Solid Geometry / Function Graph `y=f(x)` / Charts |
-| **Editing** | `Ctrl+Z` / `Ctrl+S` | Undo / Save immediately |
+| **Slides / Docs** | `G` / `F` | Toggle grid / Fullscreen |
+| **Slides** | `E` | Open / Close Slide Editor |
+| **Annotation Tools** | `V` / `L` / `P` / `R` / `T` / `H` / `S` | Hand / Laser / Pen / Box / Text / Highlighter / Spotlight |
+| **Whiteboard STEM** | `K` / `J` / `Y` / `B` | Formula / 3D Solid / Function Graph / Charts |
+| **Editing** | `Ctrl+Z` / `Ctrl+S` | Undo / Save |
 
 ---
 
@@ -130,38 +111,32 @@ All core tools (Apollo Cloud AI, Slides, Word Editor, Quizzes, Classes, Agenda, 
 
 ```text
 teacher-space/
-├── assets/images/        # Light & Dark brand logos
-├── desktop/              # Tauri v2 desktop shell (Windows .exe & macOS .dmg) + splash screen
-├── docs/screenshots/     # README preview screenshots
-├── decks/                # Starter walkthrough, notes, quizzes, whiteboards & templates
+├── assets/images/          # Light & dark logos
+├── desktop/                # Tauri v2 desktop shell (Windows .exe & macOS .dmg)
+├── docs/screenshots/       # README screenshots
+├── decks/                  # Starter decks, notes, quizzes, whiteboards & templates
 ├── scripts/
-│   ├── build-core-release.mjs  # Builds dist/ + esbuild server.bundle.mjs + Core auto-update zip
-│   └── prepare-sample-decks.mjs # Generates clean full-English starter templates
+│   ├── build-core-release.mjs   # Bundles dist/ + server.bundle.mjs + Core update zip
+│   └── prepare-sample-decks.mjs # Generates English starter library
 ├── server/
-│   ├── prodServer.js     # Pure-Node local server + health check + Ollama auto-start
-│   ├── coreUpdater.js    # SHA-256 verified Core auto-updater via GitHub Releases
-│   ├── runtimePaths.js   # Clean APP_DIR / DATA_DIR / CORE_DIR path separation
-│   └── ...               # Apollo agent/tools/vault, Mail, GCal sync, Quiz & PDF services
-├── src/
-│   ├── components/       # Apollo stage, Mail, Word Editor, Quiz Presenter, Classes, Whiteboard
-│   ├── lib/              # Calendar, quizzes, docx import, PDF/PNG export, i18n & clients
-│   └── styles/           # Design tokens (themes.css) & workspace stylesheets
-├── brandsheet.html       # Interactive design system & color palette preview
-├── DECK_GUIDE.md         # Slide & interactive question JSON schema reference
-├── SETUP_AGENT.md        # Step-by-step onboarding script for AI Agents
-└── vite.config.js        # Vite dev/build config wrapping server/studioPlugins.js
+│   ├── prodServer.js       # Local Node server + health check + Ollama auto-start
+│   ├── coreUpdater.js      # SHA-256 verified auto-updater via GitHub Releases
+│   ├── runtimePaths.js     # APP_DIR / DATA_DIR / CORE_DIR path separation
+│   └── ...                 # Apollo, Mail, GCal, Quiz, Visual, Class & PDF services
+├── src/                    # Frontend UI, editors, presenters & styles
+├── DECK_GUIDE.md           # Slide and quiz JSON schema reference
+├── SETUP_AGENT.md          # Setup guide for local AI coding agents
+└── vite.config.js          # Vite dev/build config
 ```
 
 ---
 
-## Open Source Credits
+## Built With
 
-DK Teacher Space stands on the shoulders of great open-source projects:
-
-- [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT License) - Infinite whiteboard canvas engine
-- [TipTap](https://github.com/ueberdosis/tiptap) (MIT License) - Extensible A4 rich-text Word editor
-- [DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0 / MPL-2.0 License) - Safe HTML sanitization
-- [KaTeX](https://github.com/KaTeX/KaTeX) (MIT License) - Fast math and chemistry formula typesetting
-- [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0 License) - High-DPI PDF rendering
-- [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0 License) - Client-side Word `.docx` rendering
-- [Vite](https://github.com/vitejs/vite) (MIT License) & [React](https://github.com/facebook/react) (MIT License)
+- [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT)
+- [TipTap](https://github.com/ueberdosis/tiptap) (MIT)
+- [DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0 / MPL-2.0)
+- [KaTeX](https://github.com/KaTeX/KaTeX) (MIT)
+- [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0)
+- [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) (Apache-2.0)
+- [Tauri](https://tauri.app/) (MIT / Apache-2.0), [Vite](https://github.com/vitejs/vite) (MIT), [React](https://github.com/facebook/react) (MIT)
