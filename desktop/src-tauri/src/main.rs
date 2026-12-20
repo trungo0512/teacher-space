@@ -77,14 +77,14 @@ fn resolve_data_dir() -> PathBuf {
     let base = dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("DuKichTeacherSpace")
+    base.join("DKTeacherSpace")
 }
 
 fn resolve_core_dir() -> PathBuf {
     let base = dirs::data_local_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("DuKichTeacherSpace").join("core")
+    base.join("DKTeacherSpace").join("core")
 }
 
 fn read_manifest(core_dir: &Path) -> CoreManifest {
@@ -346,13 +346,13 @@ fn main() {
 
             ensure_seeded(&resource_dir, &core_dir, &data_dir);
 
-            let open_item = MenuItem::with_id(app, "open", "Open Teacher Space", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Teacher Space", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "Open DK Teacher Space", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit DK Teacher Space", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("Du Kich Teacher Space")
+                .tooltip("DK Teacher Space")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
                         if let Some(win) = app.get_webview_window("main") {

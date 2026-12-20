@@ -1,4 +1,4 @@
-name: Release Teacher Space (Core & Desktop Installers)
+name: Release DK Teacher Space (Core & Desktop Installers)
 
 on:
   push:
@@ -93,8 +93,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Teacher Space ${{ steps.meta.outputs.tag }}
-          generate_release_notes: true
+          name: DK Teacher Space ${{ steps.meta.outputs.tag }}
+          body: |
+            ## DK Teacher Space (${{ steps.meta.outputs.tag }})
+
+            - **Desktop App (Recommended):** Download the Windows installer (`.exe`) or macOS disk image (`.dmg`) below, install once, and receive automatic in-app updates with zero terminal setup.
+            - **First-Time OS Warning:** Because this open-source app is not yet code-signed with a paid developer certificate, your OS may show a one-time warning on first install:
+              - **Windows:** Click **More info** -> **Run anyway**.
+              - **macOS:** Open **System Settings** -> **Privacy & Security** -> click **Open Anyway**.
+              - Future updates happen automatically inside the app and will not trigger this warning again.
+            - **Advanced Users / Local AI Agents:** Clone the repository (`git clone https://github.com/trungo0512/teacher-space.git`) and run `npm install && npm run build && npm start`, or ask your local coding agent to set it up using `SETUP_AGENT.md`.
           files: |
             release-out/teacher-space-core.zip
             release-out/latest-core.json

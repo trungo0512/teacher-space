@@ -1,4 +1,4 @@
-# Teacher-Space (`teacher-space`)
+# DK Teacher Space (`teacher-space`)
 
 **The all-in-one, lightweight, AI-first local workspace that unifies every tool you need to teach, plan, write, and present.**
 
@@ -12,12 +12,11 @@ No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 
 
 ---
 
-## What's new in 2.1.0
+## What's new in 2.2.1
 
-- **Presenter:** open another document or create a whiteboard without ending the presentation. Switch back within the same session to resume the page and its annotations.
-- **Quiz Editor:** find questions in the editor rail, use compact question-type menus and let numbered blanks create their own answer slots.
-- **Planning:** the Library scrolls independently of the main navigation, Tasks & Planner has a compact filter bar, and calendar tags accept HEX colors.
-- **Mail:** the account switcher and folders share a compact header, with message actions in a centered toolbar.
+- **Native Desktop App (Windows & macOS):** Install once via `.exe` (Windows) or `.dmg` (macOS) with bundled Node.js runtime, full English starter templates, and automatic in-app updates via GitHub Releases.
+- **English Default UI:** Clean English default interface with instant 1-click EN / VN switching.
+- **Presenter, Quiz Editor, Planning & Mail:** All v2.1.0 improvements plus updated Mail, Calendar, and Apollo workspace enhancements.
 
 ## Key Features
 
@@ -71,34 +70,19 @@ Teacher-Space isolates credentials, personal emails, and classroom records from 
 
 ## Quick Start
 
-### Windows: Full Setup (including Mail)
+### 1. Download the Desktop App (Recommended for Teachers)
 
-The [Windows installer](scripts/install-windows.ps1) installs the verified v2.1.0 release per user. Paste this line into PowerShell to download the pinned installer, verify its SHA-256, and run it under your existing PowerShell policy:
+Download the latest installer from **[GitHub Releases](https://github.com/trungo0512/teacher-space/releases/latest)** (`.exe` for Windows, `.dmg` for macOS) and install it like any regular app. No Node.js, Git, or terminal setup is required, and future updates install automatically inside the app while keeping all your lessons safe in `Documents/DKTeacherSpace`.
 
-```powershell
-$installer = Join-Path $env:TEMP ('teacher-space-install-' + [guid]::NewGuid().ToString('N') + '.ps1'); Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/trungo0512/teacher-space/5bab829078960f9b9fb4b907e93b26fbcaadad9f/scripts/install-windows.ps1' -OutFile $installer; if ((Get-FileHash -LiteralPath $installer).Hash -ne '6ea3e5a3fe43fd71a7e063cf80827616e67f8e0ff5d73c8e3f41f3c8777968ac') { throw 'Installer checksum mismatch' }; & $installer
-```
+> **First-time Windows / macOS security warning:** Because DK Teacher Space is a free open-source project without a paid code-signing certificate yet, your computer may display an unrecognized-app warning the first time you open the installer:
+> - **Windows (SmartScreen):** Click **More info** -> **Run anyway**.
+> - **macOS (Gatekeeper):** Open **System Settings** -> **Privacy & Security** -> scroll down and click **Open Anyway**.
+>
+> You only need to allow this **once**. All future in-app updates happen automatically without triggering the warning again.
 
-- It keeps compatible Node and working dependencies. For an older WinGet-managed Node LTS, it offers an in-place upgrade. If no compatible system version is available, it can use a private portable Node 24 runtime without changing global PATH.
-- The installer preserves existing Teacher Space installs and their data. To reopen, run `Start-Full-Windows.cmd` in `%LOCALAPPDATA%\Programs\Teacher Space\2.1.0`. Mail libraries are installed; connect your own mailbox in **Settings → Mail**. Whiteboard is included; Ollama and LibreOffice are optional.
-- If your organization's PowerShell policy blocks it, follow that policy or use the manual steps below. The installer does not change execution policy.
+### 2. Advanced Users or Local AI Agents
 
-### Option 1: One-Click Start (Zero Install, Prebuilt)
-
-1. Install **[Node.js LTS](https://nodejs.org/)** (Node 24 LTS recommended).
-2. Click **[Download the latest Teacher Space ZIP](https://github.com/trungo0512/teacher-space/releases/latest/download/teacher-space.zip)**, then extract it anywhere on your computer.
-3. Double-click **`Start-Windows.bat`** (Windows) or **`Start-Mac.command`** (macOS), or run:
-
-```bash
-node server/prodServer.js
-```
-
-- Uses the prebuilt `dist/` bundle (`0 MB` `node_modules` required) and opens `http://localhost:5288/`.
-- **macOS first-time note:** Right-click `Start-Mac.command` -> **Open** -> **Open** (only needed once).
-
-### Option 2: Full Developer / Mail Setup (`npm install`)
-
-Use **Node 24 LTS** (or Node 22.13+ from the v22 line). Running `npm install` enables the built-in IMAP/SMTP Mail client (`imapflow`, `mailparser`, `nodemailer`) and lets you modify or rebuild `src/`:
+If you want to customize the source code, run from Git, or let a local AI coding agent (**Antigravity, Claude Code, Cursor, Codex, or Windsurf**) handle setup for you:
 
 ```bash
 git clone https://github.com/trungo0512/teacher-space.git
@@ -108,18 +92,9 @@ npm run build
 npm start
 ```
 
-At the end of `npm install`, the terminal prints a quick checklist of optional add-ons you can install depending on your workflow. To rebuild `dist/` after editing `src/`:
+Or simply hand this repository to your local AI agent and ask:
 
-```bash
-npm run build
-npm start
-```
-
-### Option 3: Guided Setup with an AI Agent
-
-Open this repository in **Antigravity, Claude Code, Cursor, Codex, or Windsurf** and ask:
-
-> *"Clone or open teacher-space, read `SETUP_AGENT.md`, ask me which optional add-ons I want (such as Ollama for local AI), and help set up my workspace."*
+> *"Clone `https://github.com/trungo0512/teacher-space.git`, read `SETUP_AGENT.md`, and set up DK Teacher Space locally for me."*
 
 ---
 
