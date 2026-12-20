@@ -8,11 +8,11 @@
 
 No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 notes, interactive quizzes, class rosters, emails, documents, and whiteboards live locally on your machine and run directly in your browser on `http://localhost:5288/`.
 
-![Teacher-Space Apollo AI-First Workspace](docs/screenshots/launcher.png)
+![DK Teacher Space Apollo AI-First Workspace](docs/screenshots/launcher.png)
 
 ---
 
-## What's new in 2.2.1
+## What's new in 2.2.2
 
 - **Native Desktop App (Windows & macOS):** Install once via `.exe` (Windows) or `.dmg` (macOS) with bundled Node.js runtime, full English starter templates, and automatic in-app updates via GitHub Releases.
 - **English Default UI:** Clean English default interface with instant 1-click EN / VN switching.
@@ -59,7 +59,7 @@ No cloud lock-in, no subscriptions, and no database setup. Your slide decks, A4 
 
 ## Security & Privacy
 
-Teacher-Space isolates credentials, personal emails, and classroom records from Git and plain browser storage:
+DK Teacher Space isolates credentials, personal emails, and classroom records from Git and plain browser storage:
 
 - **Encrypted Vaults Outside the Repo**: Saved AI keys, Mail App Passwords, and Google Calendar ICS links are never stored inside this project folder or `localStorage`. Vault files live in your OS user data directory (`%LOCALAPPDATA%\TeacherSpace\` on Windows, `~/.config/TeacherSpace/` on macOS/Linux) encrypted with `AES-256-GCM` wrapped by Windows DPAPI (`CurrentUser`) or a `0o600` keyfile on macOS/Linux.
 - **Same-Origin Local Guard & Redaction**: Local APIs (`/@api/*`) enforce `localhost:5288` Host/Origin/Sec-Fetch checks, a per-session `X-DK-Session-Token`, SSRF checks on custom AI URLs, and automatic redaction of secret patterns in error logs.
@@ -104,7 +104,7 @@ All core tools (Apollo Cloud AI, Slides, Word Editor, Quizzes, Classes, Agenda, 
 
 | Add-On | What It Unlocks | How to Enable |
 |---|---|---|
-| **Ollama** *(Recommended for free Local AI)* | Run private AI models offline at zero API cost; Teacher-Space auto-starts Ollama automatically when installed | Download from [ollama.com](https://ollama.com/) and pull a model (for example `ollama pull qwen2.5:7b`) |
+| **Ollama** *(Recommended for free Local AI)* | Run private AI models offline at zero API cost; DK Teacher Space auto-starts Ollama automatically when installed | Download from [ollama.com](https://ollama.com/) and pull a model (for example `ollama pull qwen2.5:7b`) |
 | **`npm install` packages** | Enables built-in **Mail Workspace** (IMAP/SMTP via `imapflow` & `nodemailer`) and Vite source rebuilds | Run `npm install` once inside the `teacher-space` folder |
 | **LibreOffice** | Pixel-accurate `.doc` and `.pptx` slide conversion inside Documents Presenter | Install [LibreOffice](https://www.libreoffice.org/) (free; PDF and `.docx` already work out of the box) |
 | **Chrome or Microsoft Edge** | Crisp A4 PDF export from Word Editor | Detected automatically on Windows / macOS |
@@ -130,20 +130,17 @@ All core tools (Apollo Cloud AI, Slides, Word Editor, Quizzes, Classes, Agenda, 
 
 ```text
 teacher-space/
-├── assets/images/        # Light & Dark SVG brand logos
-├── dist/                 # Prebuilt zero-install app bundle & runtime assets
+├── assets/images/        # Light & Dark brand logos
+├── desktop/              # Tauri v2 desktop shell (Windows .exe & macOS .dmg) + splash screen
 ├── docs/screenshots/     # README preview screenshots
-├── decks/
-│   ├── my-folder-1/      # Starter walkthrough & interactive showcase decks
-│   ├── notes/            # Paginated A4 Word Notes (meta.json + note.json)
-│   ├── quizzes/          # Interactive Quizzes (sample batch quiz included)
-│   ├── ebooks/           # Stored PDF / Word documents catalog
-│   ├── whiteboards/      # Saved infinite whiteboards
-│   └── _template/        # Hidden starter deck schema template
+├── decks/                # Starter walkthrough, notes, quizzes, whiteboards & templates
 ├── scripts/
-│   └── postinstall-info.js # Terminal guide for optional add-ons after npm install
+│   ├── build-core-release.mjs  # Builds dist/ + esbuild server.bundle.mjs + Core auto-update zip
+│   └── prepare-sample-decks.mjs # Generates clean full-English starter templates
 ├── server/
-│   ├── prodServer.js     # Pure-Node local server + Ollama auto-start
+│   ├── prodServer.js     # Pure-Node local server + health check + Ollama auto-start
+│   ├── coreUpdater.js    # SHA-256 verified Core auto-updater via GitHub Releases
+│   ├── runtimePaths.js   # Clean APP_DIR / DATA_DIR / CORE_DIR path separation
 │   └── ...               # Apollo agent/tools/vault, Mail, GCal sync, Quiz & PDF services
 ├── src/
 │   ├── components/       # Apollo stage, Mail, Word Editor, Quiz Presenter, Classes, Whiteboard
@@ -152,8 +149,6 @@ teacher-space/
 ├── brandsheet.html       # Interactive design system & color palette preview
 ├── DECK_GUIDE.md         # Slide & interactive question JSON schema reference
 ├── SETUP_AGENT.md        # Step-by-step onboarding script for AI Agents
-├── Start-Windows.bat     # 1-click launcher for Windows
-├── Start-Mac.command     # 1-click launcher for macOS
 └── vite.config.js        # Vite dev/build config wrapping server/studioPlugins.js
 ```
 
@@ -161,7 +156,7 @@ teacher-space/
 
 ## Open Source Credits
 
-Teacher-Space stands on the shoulders of great open-source projects:
+DK Teacher Space stands on the shoulders of great open-source projects:
 
 - [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT License) - Infinite whiteboard canvas engine
 - [TipTap](https://github.com/ueberdosis/tiptap) (MIT License) - Extensible A4 rich-text Word editor
