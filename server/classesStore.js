@@ -1,4 +1,11 @@
-import { periodKey } from '../src/lib/tuition.js';
+import {
+  ADJUSTMENT_UNITS,
+  DISCOUNT_RECURRENCE_MODES,
+  FEE_BASIS_OPTIONS,
+  computeBillingUnitAmount,
+  computeStudentDiscounts,
+  periodKey
+} from '../src/lib/tuition.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -113,10 +120,15 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
   const scoresPath = path.join(dataDir, 'scores.json');
   const attendancePath = path.join(dataDir, 'attendance.json');
   const tuitionPath = path.join(dataDir, 'tuition.json');
+  const discountsPath = path.join(dataDir, 'discounts.json');
+  const refundsPath = path.join(dataDir, 'refunds.json');
   const ATTENDANCE_STATUSES = new Set(['on_time', 'late', 'absent']);
   const HOMEWORK_STATUSES = new Set(['on_time', 'late', 'unsubmitted']);
   const FEE_CYCLES = new Set(['monthly', 'session', 'course']);
+  const FEE_BASIS_SET = new Set(FEE_BASIS_OPTIONS);
   const TUITION_STATUSES = new Set(['unpaid', 'paid', 'overdue']);
+  const UNIT_SET = new Set(ADJUSTMENT_UNITS);
+  const RECURRENCE_SET = new Set(DISCOUNT_RECURRENCE_MODES);
 
   const todayIsoDate = () => {
     const d = new Date();
@@ -132,7 +144,22 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     const scores = readJsonArray(scoresPath);
     const attendance = readJsonArray(attendancePath);
     const tuition = readJsonArray(tuitionPath);
-    return { classes, students, scores, attendance, tuition };
+    const discounts = readJsonArray(discountsPath);
+    const refunds = readJsonArray(refundsPath);
+    return { classes, students, scores, attendance, tuition, discounts, refunds };
+  };
+
+  const cleanPositiveInt = (val, max = 500) => {
+    if (val === '' || val == null) return 0;
+    const num = Number(String(val).trim());
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.min(max, Math.round(num));
+  };
+
+  const cleanDecimal = (val, max = 1000000000) => {
+    const num = Number(String(val ?? '').replace(/,/g, '').trim());
+    if (!Number.isFinite(num) || num < 0) return 0;
+    return Math.min(max, Math.round(num * 100) / 100);
   };
 
   const cleanMoney = (val) => {
@@ -158,9 +185,20 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
         .map((c) => String(c.code || '').toUpperCase())
         .filter(Boolean)
     );
+    const rawFeeBasis = cleanStr(payload.feeBasis, 16).toLowerCase();
     const rawFeeCycle = cleanStr(payload.feeCycle, 24).toLowerCase();
-    const feeCycle = FEE_CYCLES.has(rawFeeCycle) ? rawFeeCycle : (existing?.feeCycle || 'monthly');
+    const fallbackBasis = existing?.feeBasis || (rawFeeCycle === 'course' || existing?.feeCycle === 'course' ? 'course' : 'month');
+    const feeBasis = FEE_BASIS_SET.has(rawFeeBasis) ? rawFeeBasis : fallbackBasis;
+    const feeCycle = feeBasis === 'month'
+      ? 'monthly'
+      : (FEE_CYCLES.has(rawFeeCycle) ? rawFeeCycle : (existing?.feeCycle || 'course'));
     const feeAmount = payload.feeAmount !== undefined ? cleanMoney(payload.feeAmount) : cleanMoney(existing?.feeAmount);
+    const totalSessions = payload.totalSessions !== undefined
+      ? cleanPositiveInt(payload.totalSessions, 500)
+      : cleanPositiveInt(existing?.totalSessions, 500);
+    const billingMonths = payload.billingMonths !== undefined
+      ? cleanPositiveInt(payload.billingMonths, 60)
+      : cleanPositiveInt(existing?.billingMonths, 60);
     const now = new Date().toISOString();
     const item = {
       id: existing ? existing.id : `cls_${crypto.randomBytes(5).toString('hex')}`,
@@ -175,7 +213,10 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
       endDate: cleanDate(payload.endDate),
       timeSlots: normalizeTimeSlots(payload.timeSlots),
       feeAmount,
+      feeBasis,
       feeCycle,
+      totalSessions,
+      billingMonths,
       note: cleanStr(payload.note, 1500),
       archived: Boolean(payload.archived),
       createdAt: existing?.createdAt || now,
@@ -554,8 +595,11 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (!cls) return { ok: false, error: 'Selected class not found.' };
     const periodLabel = cleanStr(payload.periodLabel, 80);
     if (!periodLabel) return { ok: false, error: 'Billing period is required.' };
-    const amount = cleanMoney(payload.amount ?? cls.feeAmount);
-    if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'Invalid tuition amount.' };
+    const unit = computeBillingUnitAmount(cls);
+    if (unit.missingField || unit.billAmount <= 0) {
+      return { ok: false, error: 'Please complete Total Fee and billing settings in Class Details first.' };
+    }
+    const amount = unit.billAmount;
     const dueDate = cleanDate(payload.dueDate);
     if (payload.dueDate && !dueDate) return { ok: false, error: 'Invalid due date.' };
 
@@ -565,11 +609,34 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
       .map(row => row.studentId));
     const members = data.students.filter(s => Array.isArray(s.classIds) && s.classIds.includes(classId));
     const now = new Date().toISOString();
-    const items = members.filter(s => !billed.has(s.id)).map(s => ({
-      id: 'tui_' + crypto.randomBytes(5).toString('hex'), classId,
-      studentId: s.id, studentName: s.name, periodLabel, amount, dueDate,
-      status: 'unpaid', paidDate: '', note: '', createdAt: now, updatedAt: now
-    }));
+    const items = members.filter(s => !billed.has(s.id)).map(s => {
+      const disc = computeStudentDiscounts({
+        discounts: data.discounts,
+        classId,
+        studentId: s.id,
+        periodLabel,
+        baseAmount: amount,
+        totalSessions: cls.totalSessions || 0,
+        feeCycle: cls.feeCycle || 'monthly'
+      });
+      return {
+        id: 'tui_' + crypto.randomBytes(5).toString('hex'),
+        classId,
+        studentId: s.id,
+        studentName: s.name,
+        periodLabel,
+        baseAmount: disc.baseAmount,
+        discountAmount: disc.discountAmount,
+        discountNote: disc.discountNote,
+        amount: disc.netAmount,
+        dueDate,
+        status: 'unpaid',
+        paidDate: '',
+        note: '',
+        createdAt: now,
+        updatedAt: now
+      };
+    });
     if (items.length) {
       data.tuition = [...items, ...data.tuition];
       writeJsonAtomic(tuitionPath, data.tuition);
@@ -578,10 +645,10 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
   };
 
   const saveTuition = (payload = {}) => {
-    const { classes, students, scores, attendance, tuition } = getAll();
-    const validClassIds = new Set(classes.map((c) => c.id));
-    const classId = cleanStr(payload.classId, 40);
-    if (!classId || !validClassIds.has(classId)) {
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const cls = classes.find((c) => c.id === cleanStr(payload.classId, 40));
+    const classId = cls ? cls.id : '';
+    if (!classId) {
       return { ok: false, error: 'Selected class not found.' };
     }
     const studentId = cleanStr(payload.studentId, 40);
@@ -594,7 +661,11 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     if (!periodLabel) {
       return { ok: false, error: 'Billing period is required.' };
     }
-    const amount = cleanMoney(payload.amount);
+    const unit = computeBillingUnitAmount(cls);
+    if (unit.missingField || unit.billAmount <= 0) {
+      return { ok: false, error: 'Please complete Total Fee and billing settings in Class Details first.' };
+    }
+    const rawBase = unit.billAmount;
     const rawStatus = cleanStr(payload.status, 24).toLowerCase();
     const status = TUITION_STATUSES.has(rawStatus) ? rawStatus : 'unpaid';
     const dueDate = cleanDate(payload.dueDate);
@@ -604,13 +675,28 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     const existing = existingIdx >= 0 ? tuition[existingIdx] : null;
     const now = new Date().toISOString();
 
+    const disc = payload.skipAutoDiscount
+      ? { baseAmount: rawBase, discountAmount: 0, netAmount: rawBase, discountNote: '' }
+      : computeStudentDiscounts({
+          discounts,
+          classId,
+          studentId: matchedStu?.id || studentId,
+          periodLabel,
+          baseAmount: rawBase,
+          totalSessions: cls.totalSessions || 0,
+          feeCycle: cls.feeCycle || 'monthly'
+        });
+
     const item = {
       id: existing ? existing.id : `tui_${crypto.randomBytes(5).toString('hex')}`,
       classId,
       studentId: matchedStu?.id || studentId,
       studentName,
       periodLabel,
-      amount,
+      baseAmount: disc.baseAmount,
+      discountAmount: disc.discountAmount,
+      discountNote: disc.discountNote,
+      amount: disc.netAmount,
       dueDate,
       paidDate,
       status,
@@ -626,7 +712,7 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
       nextTuition.unshift(item);
     }
     writeJsonAtomic(tuitionPath, nextTuition);
-    return { ok: true, item, classes, students, scores, attendance, tuition: nextTuition };
+    return { ok: true, item, classes, students, scores, attendance, tuition: nextTuition, discounts, refunds };
   };
 
   const updateTuitionStatus = (rawId, rawStatus) => {
@@ -668,6 +754,154 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     return { ok: true, classes, students, scores, attendance, tuition: nextTuition };
   };
 
+  const saveDiscount = (payload = {}) => {
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const classId = cleanStr(payload.classId, 40);
+    if (!classId || !classes.some((c) => c.id === classId)) {
+      return { ok: false, error: 'Selected class not found.' };
+    }
+    const rawUnit = cleanStr(payload.unit, 16).toLowerCase();
+    const unit = UNIT_SET.has(rawUnit) ? rawUnit : 'amount';
+    const rawVal = cleanDecimal(payload.value);
+    const value = unit === 'percent' ? Math.min(100, rawVal) : Math.round(rawVal);
+    if (value <= 0) {
+      return { ok: false, error: 'Discount value must be greater than 0.' };
+    }
+    const rawMode = cleanStr(payload.recurrenceMode, 24).toLowerCase();
+    const recurrenceMode = RECURRENCE_SET.has(rawMode) ? rawMode : 'one_time';
+    const recurrenceInterval = Math.max(1, cleanPositiveInt(payload.recurrenceInterval || 1, 200));
+    const applyAll = payload.applyAll !== false;
+    const validStudentIds = new Set(
+      students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(classId)).map((s) => s.id)
+    );
+    const studentIds = applyAll
+      ? []
+      : Array.from(new Set((Array.isArray(payload.studentIds) ? payload.studentIds : []).map((id) => cleanStr(id, 40)).filter((id) => validStudentIds.has(id))));
+    if (!applyAll && studentIds.length === 0) {
+      return { ok: false, error: 'Select at least one student or apply to all students.' };
+    }
+
+    const reqId = cleanStr(payload.id, 40);
+    const existingIdx = reqId ? discounts.findIndex((d) => d.id === reqId) : -1;
+    const existing = existingIdx >= 0 ? discounts[existingIdx] : null;
+    const now = new Date().toISOString();
+
+    const item = {
+      id: existing ? existing.id : `dsc_${crypto.randomBytes(5).toString('hex')}`,
+      classId,
+      unit,
+      value,
+      recurrenceMode,
+      recurrenceInterval,
+      applyAll,
+      studentIds,
+      periodLabel: cleanStr(payload.periodLabel, 80),
+      reason: cleanStr(payload.reason, 240),
+      active: payload.active !== false,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    const nextDiscounts = [...discounts];
+    if (existingIdx >= 0) {
+      nextDiscounts[existingIdx] = item;
+    } else {
+      nextDiscounts.unshift(item);
+    }
+    writeJsonAtomic(discountsPath, nextDiscounts);
+    return { ok: true, item, classes, students, scores, attendance, tuition, discounts: nextDiscounts, refunds };
+  };
+
+  const toggleDiscount = (rawId, active) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) return { ok: false, error: 'Missing discount id.' };
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const idx = discounts.findIndex((d) => d.id === id);
+    if (idx < 0) return { ok: false, error: 'Discount not found.' };
+    const updated = { ...discounts[idx], active: Boolean(active), updatedAt: new Date().toISOString() };
+    const nextDiscounts = [...discounts];
+    nextDiscounts[idx] = updated;
+    writeJsonAtomic(discountsPath, nextDiscounts);
+    return { ok: true, item: updated, classes, students, scores, attendance, tuition, discounts: nextDiscounts, refunds };
+  };
+
+  const deleteDiscount = (rawId) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) return { ok: false, error: 'Missing discount id.' };
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const nextDiscounts = discounts.filter((d) => d.id !== id);
+    if (nextDiscounts.length === discounts.length) return { ok: false, error: 'Discount not found.' };
+    writeJsonAtomic(discountsPath, nextDiscounts);
+    return { ok: true, classes, students, scores, attendance, tuition, discounts: nextDiscounts, refunds };
+  };
+
+  const saveRefund = (payload = {}) => {
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const classId = cleanStr(payload.classId, 40);
+    if (!classId || !classes.some((c) => c.id === classId)) {
+      return { ok: false, error: 'Selected class not found.' };
+    }
+    const rawUnit = cleanStr(payload.unit, 16).toLowerCase();
+    const unit = UNIT_SET.has(rawUnit) ? rawUnit : 'amount';
+    const rawVal = cleanDecimal(payload.value);
+    const value = unit === 'percent' ? Math.min(100, rawVal) : Math.round(rawVal);
+    if (value <= 0) {
+      return { ok: false, error: 'Refund value must be greater than 0.' };
+    }
+    const sessionsCount = cleanPositiveInt(payload.sessionsCount, 200);
+    const applyAll = payload.applyAll !== false;
+    const validStudentIds = new Set(
+      students.filter((s) => Array.isArray(s.classIds) && s.classIds.includes(classId)).map((s) => s.id)
+    );
+    const studentIds = applyAll
+      ? []
+      : Array.from(new Set((Array.isArray(payload.studentIds) ? payload.studentIds : []).map((id) => cleanStr(id, 40)).filter((id) => validStudentIds.has(id))));
+    if (!applyAll && studentIds.length === 0) {
+      return { ok: false, error: 'Select at least one student or apply to all students.' };
+    }
+
+    const periodLabel = cleanStr(payload.periodLabel, 80);
+    const refundDate = cleanDate(payload.refundDate) || todayIsoDate();
+    const reqId = cleanStr(payload.id, 40);
+    const existingIdx = reqId ? refunds.findIndex((r) => r.id === reqId) : -1;
+    const existing = existingIdx >= 0 ? refunds[existingIdx] : null;
+    const now = new Date().toISOString();
+
+    const item = {
+      id: existing ? existing.id : `ref_${crypto.randomBytes(5).toString('hex')}`,
+      classId,
+      unit,
+      value,
+      sessionsCount,
+      applyAll,
+      studentIds,
+      periodLabel,
+      refundDate,
+      reason: cleanStr(payload.reason, 240),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    const nextRefunds = [...refunds];
+    if (existingIdx >= 0) {
+      nextRefunds[existingIdx] = item;
+    } else {
+      nextRefunds.unshift(item);
+    }
+    writeJsonAtomic(refundsPath, nextRefunds);
+    return { ok: true, item, classes, students, scores, attendance, tuition, discounts, refunds: nextRefunds };
+  };
+
+  const deleteRefund = (rawId) => {
+    const id = cleanStr(rawId, 40);
+    if (!id) return { ok: false, error: 'Missing refund id.' };
+    const { classes, students, scores, attendance, tuition, discounts, refunds } = getAll();
+    const nextRefunds = refunds.filter((r) => r.id !== id);
+    if (nextRefunds.length === refunds.length) return { ok: false, error: 'Refund record not found.' };
+    writeJsonAtomic(refundsPath, nextRefunds);
+    return { ok: true, classes, students, scores, attendance, tuition, discounts, refunds: nextRefunds };
+  };
+
   return {
     getAll,
     saveClass,
@@ -684,10 +918,17 @@ export function createClassesStore({ dataDir = path.resolve(process.cwd(), 'data
     saveTuitionBatch,
     updateTuitionStatus,
     deleteTuition,
+    saveDiscount,
+    toggleDiscount,
+    deleteDiscount,
+    saveRefund,
+    deleteRefund,
     classesPath,
     studentsPath,
     scoresPath,
     attendancePath,
-    tuitionPath
+    tuitionPath,
+    discountsPath,
+    refundsPath
   };
 }

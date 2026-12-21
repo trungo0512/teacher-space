@@ -1,4 +1,12 @@
-import { tuitionStatus } from '../lib/tuition.js';
+import {
+  computeBillingUnitAmount,
+  computeClassTuitionSummary,
+  computeDiscountForStudent,
+  computeRefundTotalForClass,
+  resolveClassFeeBasis,
+  suggestBillingMonths,
+  tuitionStatus
+} from '../lib/tuition.js';
 import { escapeHtml } from '../lib/markdown.js';
 import { getLang, onLangChange, renderLangToggleButton, t, toggleLang } from '../lib/i18n.js';
 import { THEMES, applyGrid, applyTheme, getSavedGrid, getSavedTheme } from '../lib/themes.js';
@@ -13,6 +21,8 @@ import {
   computeTuitionStats,
   deleteAttendanceItem,
   deleteClassItem,
+  deleteDiscountItem,
+  deleteRefundItem,
   deleteScoreItem,
   deleteStudentItem,
   deleteTuitionItem,
@@ -24,11 +34,14 @@ import {
   saveAttendanceBatch,
   saveAttendanceItem,
   saveClassItem,
+  saveDiscountItem,
+  saveRefundItem,
   saveScoreItem,
   saveScoresBatch,
   saveStudentItem,
   saveTuitionBatch,
   saveTuitionItem,
+  toggleDiscountItem,
   updateTuitionStatusItem
 } from '../lib/classes.js';
 
@@ -99,7 +112,10 @@ function createDefaultClassDraft() {
     endDate: '',
     timeSlots: [{ days: [], startTime: '', endTime: '' }],
     feeAmount: '',
+    feeBasis: 'month',
     feeCycle: 'monthly',
+    totalSessions: '',
+    billingMonths: '',
     note: '',
     archived: false
   };
@@ -132,8 +148,31 @@ export function mountClassesPresenter(
   let scores = [];
   let attendance = [];
   let tuition = [];
+  let discounts = [];
+  let refunds = [];
   let classDetailSubTab = initialTuition ? 'tuition' : 'students'; // 'students' | 'tuition'
+  let tuitionPeriodFilter = '';
   let tuitionFormDraft = { studentId: '', periodLabel: '', amount: '', dueDate: '', status: 'unpaid' };
+  let discountFormDraft = {
+    unit: 'amount',
+    value: '',
+    recurrenceMode: 'every_course',
+    recurrenceInterval: '1',
+    applyAll: true,
+    studentIds: [],
+    reason: ''
+  };
+  let refundFormDraft = {
+    unit: 'amount',
+    value: '',
+    sessionsCount: '',
+    periodLabel: '',
+    refundDate: '',
+    applyAll: true,
+    studentIds: [],
+    reason: ''
+  };
+  let adjBusy = false;
   let tuitionBusy = false;
   let expandedStudentId = '';
   let inlineLogDraft = { date: todayDisplayDate(), attendance: 'on_time', homework: 'on_time', note: '' };
@@ -491,7 +530,10 @@ export function mountClassesPresenter(
               }))
             : [{ days: [], startTime: '', endTime: '' }],
         feeAmount: cls.feeAmount ? String(cls.feeAmount) : '',
-        feeCycle: cls.feeCycle || 'monthly',
+        feeBasis: resolveClassFeeBasis(cls),
+        feeCycle: resolveClassFeeBasis(cls) === 'month' ? 'monthly' : (cls.feeCycle || 'course'),
+        totalSessions: cls.totalSessions ? String(cls.totalSessions) : '',
+        billingMonths: cls.billingMonths ? String(cls.billingMonths) : '',
         note: cls.note || '',
         archived: Boolean(cls.archived)
       };
@@ -910,26 +952,86 @@ export function mountClassesPresenter(
             </label>
           </div>
 
-          <div class="cls-form-row-2">
-            <label class="cls-field">
-              <span>${escapeHtml(t('clsFeeAmount'))}</span>
-              <input type="number" id="cls-form-fee" name="feeAmount" min="0" step="1000" value="${escapeHtml(classDraft.feeAmount)}" placeholder="3500000">
-            </label>
-            <div class="cls-field">
-              <span>${escapeHtml(t('clsFeeCycle'))}</span>
-              ${renderDkDropdownHtml({
-                id: 'cls-fee-cycle-dd',
-                value: classDraft.feeCycle || 'monthly',
-                options: [
-                  { value: 'monthly', label: t('clsCycleMonthly') },
-                  { value: 'session', label: t('clsCycleSession') },
-                  { value: 'course', label: t('clsCycleCourse') }
-                ],
-                placeholder: t('clsCycleMonthly'),
-                fullWidth: true
-              })}
-            </div>
-          </div>
+          ${(() => {
+            const draftBasis = classDraft.feeBasis === 'course' ? 'course' : 'month';
+            const draftCycle = draftBasis === 'month' ? 'monthly' : (classDraft.feeCycle || 'course');
+            const showMonths = draftBasis === 'course' && draftCycle === 'monthly';
+            const suggestedMonths = suggestBillingMonths(
+              parseDisplayDateToIso(classDraft.startDate),
+              parseDisplayDateToIso(classDraft.endDate)
+            );
+            const draftUnit = computeBillingUnitAmount({
+              feeAmount: classDraft.feeAmount,
+              feeBasis: draftBasis,
+              feeCycle: draftCycle,
+              totalSessions: classDraft.totalSessions,
+              billingMonths: classDraft.billingMonths || suggestedMonths
+            });
+            return `
+              <div class="cls-form-row-2">
+                <label class="cls-field">
+                  <span>${escapeHtml(t('clsFeeAmount'))}</span>
+                  <input type="number" id="cls-form-fee" name="feeAmount" min="0" step="1000" value="${escapeHtml(classDraft.feeAmount)}" placeholder="6000000">
+                </label>
+                <div class="cls-field">
+                  <span>${escapeHtml(t('clsFeeBasis'))}</span>
+                  ${renderDkDropdownHtml({
+                    id: 'cls-fee-basis-dd',
+                    value: draftBasis,
+                    options: [
+                      { value: 'month', label: t('clsFeeBasisMonth') },
+                      { value: 'course', label: t('clsFeeBasisCourse') }
+                    ],
+                    placeholder: t('clsFeeBasisMonth'),
+                    fullWidth: true
+                  })}
+                </div>
+              </div>
+              <div class="${showMonths ? 'cls-form-row-3' : 'cls-form-row-2'}">
+                <div class="cls-field">
+                  <span>${escapeHtml(t('clsFeeCycle'))}</span>
+                  ${
+                    draftBasis === 'month'
+                      ? `<div class="cls-locked-field" title="${escapeHtml(t('clsCycleLockedMonth'))}">${escapeHtml(t('clsCycleLockedMonth'))}</div>`
+                      : renderDkDropdownHtml({
+                          id: 'cls-fee-cycle-dd',
+                          value: draftCycle,
+                          options: [
+                            { value: 'course', label: t('clsCycleCourse') },
+                            { value: 'monthly', label: t('clsCycleMonthly') },
+                            { value: 'session', label: t('clsCycleSession') }
+                          ],
+                          placeholder: t('clsCycleCourse'),
+                          fullWidth: true
+                        })
+                  }
+                </div>
+                <label class="cls-field">
+                  <span>${escapeHtml(t('clsTotalSessions'))}</span>
+                  <input type="number" id="cls-form-sessions" name="totalSessions" min="0" max="500" step="1" value="${escapeHtml(classDraft.totalSessions)}" placeholder="${escapeHtml(t('clsTotalSessionsPh'))}">
+                </label>
+                ${
+                  showMonths
+                    ? `<label class="cls-field">
+                        <span>${escapeHtml(t('clsBillingMonths'))}</span>
+                        <input type="number" id="cls-form-months" name="billingMonths" min="1" max="60" step="1" value="${escapeHtml(classDraft.billingMonths || (suggestedMonths ? String(suggestedMonths) : ''))}" placeholder="${escapeHtml(t('clsBillingMonthsPh'))}">
+                      </label>`
+                    : ''
+                }
+              </div>
+              ${
+                Number(classDraft.feeAmount || 0) > 0
+                  ? `<div class="cls-fee-preview-line">
+                      ${
+                        draftUnit.missingField
+                          ? `<span><span class="cls-warn-bang" title="${escapeHtml(t(draftUnit.warningKey))}">!</span> ${escapeHtml(t(draftUnit.warningKey))}</span>`
+                          : `<span>Per bill (${escapeHtml(draftCycle)})</span><strong class="cls-mono-cell">${escapeHtml(formatCurrencyCompact(draftUnit.billAmount))}</strong>`
+                      }
+                    </div>`
+                  : ''
+              }
+            `;
+          })()}
         </div>
 
         <div class="cls-form-group">
@@ -1709,10 +1811,25 @@ export function mountClassesPresenter(
 
   function renderClassTuitionPanelHtml(cls) {
     const classStudents = students.filter((st) => Array.isArray(st.classIds) && st.classIds.includes(cls.id));
-    const list = tuition
-      .filter((tr) => tr.classId === cls.id)
-      .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
-    const defAmount = tuitionFormDraft.amount !== '' ? tuitionFormDraft.amount : (cls.feeAmount ? String(cls.feeAmount) : '');
+    const studentNameById = new Map(classStudents.map((st) => [st.id, st.name]));
+    const summary = computeClassTuitionSummary({
+      cls,
+      classStudents,
+      tuition,
+      discounts,
+      refunds,
+      periodFilter: tuitionPeriodFilter
+    });
+
+    const list = [...summary.filteredTuition].sort((a, b) =>
+      String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
+    );
+    const classDiscountsAll = discounts.filter((d) => d.classId === cls.id);
+    const filteredRefunds = [...summary.filteredRefunds].sort((a, b) =>
+      String(b.refundDate || b.createdAt || '').localeCompare(String(a.refundDate || a.createdAt || ''))
+    );
+
+    const billingUnit = computeBillingUnitAmount(cls);
     const defStuId = resolveTuitionStudentId(classStudents);
     const batch = defStuId === 'all';
     const stuOptions = classStudents.length > 0
@@ -1723,6 +1840,23 @@ export function mountClassesPresenter(
       { value: 'paid', label: t('clsTuitionPaid') },
       { value: 'overdue', label: t('clsTuitionOverdue') }
     ];
+    const periodOptions = [
+      { value: '', label: t('clsTuiAllPeriods') },
+      ...summary.periods.map((p) => ({ value: p, label: p }))
+    ];
+    const unitOptions = [
+      { value: 'amount', label: t('clsDiscUnitAmount') },
+      { value: 'percent', label: t('clsDiscUnitPercent') }
+    ];
+    const recOptions = [
+      { value: 'one_time', label: t('clsRecOneTime') },
+      { value: 'every_course', label: t('clsRecEveryCourse') },
+      { value: 'every_month', label: t('clsRecEveryMonth') },
+      { value: 'every_session', label: t('clsRecEverySession') }
+    ];
+
+    const warnBangHtml = (tip = t('clsNeedTotalSessions')) =>
+      `<span class="cls-warn-bang" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">!</span>`;
 
     const tuitionStatusBadge = (st) => {
       if (st === 'paid') return `<span class="cls-att-badge is-ok">${escapeHtml(t('clsTuitionPaid'))}</span>`;
@@ -1730,8 +1864,99 @@ export function mountClassesPresenter(
       return `<span class="cls-att-badge is-warn">${escapeHtml(t('clsTuitionUnpaid'))}</span>`;
     };
 
+    const formatRecurrenceLabel = (d) => {
+      const n = Math.max(1, Number(d.recurrenceInterval) || 1);
+      if (d.recurrenceMode === 'every_course') return `Every ${n} course`;
+      if (d.recurrenceMode === 'every_month') return `Every ${n} month`;
+      if (d.recurrenceMode === 'every_session') return `Every ${n} session`;
+      return t('clsRecOneTime');
+    };
+
+    const formatScopeLabel = (rule) => {
+      if (rule.applyAll) return t('clsAllStudentsTag');
+      const names = (rule.studentIds || []).map((id) => studentNameById.get(id)).filter(Boolean);
+      return names.length > 0 ? names.join(', ') : 'Custom';
+    };
+
+    // Live preview for Discount draft
+    const discDraftVal = Number(discountFormDraft.value || 0);
+    const discPreview = discDraftVal > 0
+      ? computeDiscountForStudent({
+          discount: {
+            unit: discountFormDraft.unit,
+            value: discDraftVal,
+            recurrenceMode: discountFormDraft.recurrenceMode,
+            recurrenceInterval: Number(discountFormDraft.recurrenceInterval || 1)
+          },
+          baseAmount: Number(cls.feeAmount) || 0,
+          totalSessions: Number(cls.totalSessions) || 0,
+          feeCycle: cls.feeCycle || 'monthly'
+        })
+      : null;
+
+    // Live preview for Refund draft
+    const refDraftVal = Number(refundFormDraft.value || 0);
+    const refPreview = refDraftVal > 0
+      ? computeRefundTotalForClass({
+          refund: {
+            unit: refundFormDraft.unit,
+            value: refDraftVal,
+            sessionsCount: Number(refundFormDraft.sessionsCount || 0),
+            applyAll: refundFormDraft.applyAll,
+            studentIds: refundFormDraft.studentIds,
+            periodLabel: refundFormDraft.periodLabel || tuitionPeriodFilter
+          },
+          cls,
+          classStudents,
+          classTuition: tuition.filter((r) => r.classId === cls.id)
+        })
+      : null;
+
+    const showDiscInterval = discountFormDraft.recurrenceMode !== 'one_time';
+    const discBaseFee = Number(cls.feeAmount) || 0;
+
     return `
       <div class="cls-tuition-wrap">
+        <div class="cls-tui-summary-bar">
+          <div class="cls-tui-period-filter">
+            ${renderDkDropdownHtml({
+              id: 'cls-tui-period-filter-dd',
+              value: tuitionPeriodFilter,
+              options: periodOptions,
+              placeholder: t('clsTuiAllPeriods'),
+              fullWidth: true
+            })}
+          </div>
+          <div class="cls-tui-kpi-grid">
+            <div class="cls-tui-kpi">
+              <div class="cls-tui-kpi-label">
+                <span>${escapeHtml(t('clsTuiSumExpected'))}</span>
+                ${summary.missingSessions ? warnBangHtml() : ''}
+              </div>
+              <div class="cls-tui-kpi-val">${escapeHtml(formatCurrencyCompact(summary.expectedTotal))}</div>
+              <div class="cls-tui-kpi-sub">${summary.discountTotal > 0 ? `-${escapeHtml(formatCurrencyCompact(summary.discountTotal))} discount` : (cls.totalSessions ? `${cls.totalSessions} sessions` : 'No session count')}</div>
+            </div>
+            <div class="cls-tui-kpi">
+              <div class="cls-tui-kpi-label">${escapeHtml(t('clsTuiSumCollected'))}</div>
+              <div class="cls-tui-kpi-val is-ok">${escapeHtml(formatCurrencyCompact(summary.collectedTotal))}</div>
+              <div class="cls-tui-kpi-sub">${summary.unpaidTotal > 0 ? `${escapeHtml(formatCurrencyCompact(summary.unpaidTotal))} unpaid` : 'All billed paid'}</div>
+            </div>
+            <div class="cls-tui-kpi">
+              <div class="cls-tui-kpi-label">
+                <span>${escapeHtml(t('clsTuiSumRefunded'))}</span>
+                ${summary.missingSessions ? warnBangHtml() : ''}
+              </div>
+              <div class="cls-tui-kpi-val ${summary.refundedTotal > 0 ? 'is-bad' : ''}">${summary.refundedTotal > 0 ? '-' : ''}${escapeHtml(formatCurrencyCompact(summary.refundedTotal))}</div>
+              <div class="cls-tui-kpi-sub">${filteredRefunds.length} record(s)</div>
+            </div>
+            <div class="cls-tui-kpi">
+              <div class="cls-tui-kpi-label">${escapeHtml(t('clsTuiSumNet'))}</div>
+              <div class="cls-tui-kpi-val ${summary.netRevenue >= 0 ? 'is-ok' : 'is-bad'}">${escapeHtml(formatCurrencyCompact(summary.netRevenue))}</div>
+              <div class="cls-tui-kpi-sub">Collected - Refunded</div>
+            </div>
+          </div>
+        </div>
+
         <form class="cls-tuition-form" id="cls-tuition-form">
           ${renderDkDropdownHtml({
             id: 'cls-tui-student-dd',
@@ -1740,8 +1965,11 @@ export function mountClassesPresenter(
             placeholder: t('clsPickStudent'),
             fullWidth: true
           })}
-          <input type="text" id="cls-tui-period" maxlength="80" value="${escapeHtml(tuitionFormDraft.periodLabel)}" placeholder="${escapeHtml(t('clsTuitionPeriodPh'))}" required>
-          <input type="number" id="cls-tui-amount" min="${batch ? 1000 : 0}" step="1000" value="${escapeHtml(defAmount)}" placeholder="${escapeHtml(t('clsTuitionAmount'))}" required>
+          <input type="text" id="cls-tui-period" maxlength="80" value="${escapeHtml(tuitionFormDraft.periodLabel)}" placeholder="${escapeHtml(t('clsTuitionPeriodPh'))}" title="${escapeHtml(t('clsTuitionPeriodPh'))}" required>
+          <div class="cls-tui-locked-amt ${billingUnit.missingField ? 'is-missing' : ''}" title="${escapeHtml(billingUnit.missingField ? t(billingUnit.warningKey) : t('clsLockedFeeTip'))}">
+            <span>${billingUnit.missingField ? '-' : escapeHtml(formatCurrencyCompact(billingUnit.billAmount))}</span>
+            ${billingUnit.missingField ? warnBangHtml(t(billingUnit.warningKey)) : ''}
+          </div>
           <div class="cls-date-wrap cls-tui-date-wrap">
             <div class="cls-date-input-box">
               <input type="text" id="cls-tui-due" maxlength="10" value="${escapeHtml(tuitionFormDraft.dueDate)}" placeholder="dd/mm/yyyy">
@@ -1756,11 +1984,209 @@ export function mountClassesPresenter(
             placeholder: t('clsTuitionUnpaid'),
             fullWidth: true
           })}
-          <button type="submit" class="cls-btn-primary cls-btn-sm" ${tuitionBusy || classStudents.length === 0 ? 'disabled' : ''}>
+          <button type="submit" class="cls-btn-primary cls-btn-sm" ${tuitionBusy || classStudents.length === 0 || Boolean(billingUnit.missingField) ? 'disabled' : ''} title="${billingUnit.missingField ? escapeHtml(t(billingUnit.warningKey)) : ''}">
             ${CLS_SVG.plus}
             <span>${escapeHtml(t(batch ? 'clsBillAll' : 'clsAddTuition'))}</span>
           </button>
         </form>
+
+        <div class="cls-adj-grid">
+          <section class="cls-adj-card">
+            <div class="cls-adj-head">
+              <div class="cls-adj-title">${escapeHtml(t('clsDiscountsTitle'))}</div>
+            </div>
+            <form class="cls-adj-form" id="cls-discount-form">
+              <div class="cls-adj-row ${showDiscInterval ? 'has-interval' : ''}">
+                ${renderDkDropdownHtml({
+                  id: 'cls-disc-unit-dd',
+                  value: discountFormDraft.unit,
+                  options: unitOptions,
+                  placeholder: '$',
+                  fullWidth: true
+                })}
+                <input type="number" id="cls-disc-val" min="0" step="${discountFormDraft.unit === 'percent' ? '0.5' : '1000'}" value="${escapeHtml(discountFormDraft.value)}" placeholder="${discountFormDraft.unit === 'percent' ? '10' : '200000'}" required>
+                ${renderDkDropdownHtml({
+                  id: 'cls-disc-rec-dd',
+                  value: discountFormDraft.recurrenceMode,
+                  options: recOptions,
+                  placeholder: t('clsRecEveryCourse'),
+                  fullWidth: true
+                })}
+                ${showDiscInterval ? `<input type="number" id="cls-disc-int" min="1" max="200" step="1" value="${escapeHtml(discountFormDraft.recurrenceInterval)}" placeholder="${escapeHtml(t('clsEveryIntervalPh'))}" title="Every X">` : ''}
+              </div>
+              <div class="cls-adj-footer">
+                <div class="cls-adj-scope">
+                  <label class="cls-adj-check">
+                    <input type="checkbox" id="cls-disc-all" ${discountFormDraft.applyAll ? 'checked' : ''}>
+                    <span>${escapeHtml(t('clsApplyAllStudents'))}</span>
+                  </label>
+                  ${
+                    !discountFormDraft.applyAll && classStudents.length > 0
+                      ? `<div class="cls-adj-stu-chips">
+                          ${classStudents.map((st) => {
+                            const on = discountFormDraft.studentIds.includes(st.id);
+                            return `<button type="button" class="cls-adj-stu-chip ${on ? 'is-on' : ''}" data-disc-stu="${escapeHtml(st.id)}">${escapeHtml(st.name)}</button>`;
+                          }).join('')}
+                        </div>`
+                      : ''
+                  }
+                </div>
+                <div class="cls-adj-row-2">
+                  <input type="text" id="cls-disc-reason" maxlength="240" value="${escapeHtml(discountFormDraft.reason)}" placeholder="${escapeHtml(t('clsReasonPh'))}">
+                  <button type="submit" class="cls-btn-primary cls-btn-sm" ${adjBusy ? 'disabled' : ''}>
+                    ${CLS_SVG.plus}
+                    <span>${escapeHtml(t('clsAddDiscount'))}</span>
+                  </button>
+                </div>
+              </div>
+              ${
+                discPreview
+                  ? `<div class="cls-adj-preview">
+                      ${
+                        discPreview.missingSessions
+                          ? `<span>${warnBangHtml()} ${escapeHtml(t('clsNeedTotalSessions'))}</span>`
+                          : `<span>-${escapeHtml(formatCurrencyCompact(discPreview.amount))} / student</span><strong>${escapeHtml(t('clsNetAfterDisc'))}: ${escapeHtml(formatCurrencyCompact(Math.max(0, discBaseFee - discPreview.amount)))}</strong>`
+                      }
+                    </div>`
+                  : ''
+              }
+            </form>
+            <div class="cls-adj-list">
+              ${
+                classDiscountsAll.length === 0
+                  ? `<div class="cls-adj-item-meta">${escapeHtml(t('clsNoDiscounts'))}</div>`
+                  : classDiscountsAll.map((d) => {
+                      const calc = computeDiscountForStudent({
+                        discount: d,
+                        baseAmount: discBaseFee,
+                        totalSessions: Number(cls.totalSessions) || 0,
+                        feeCycle: cls.feeCycle || 'monthly'
+                      });
+                      const valLabel = d.unit === 'percent' ? `${d.value}%` : formatCurrencyCompact(d.value);
+                      return `
+                        <div class="cls-adj-item ${d.active === false ? 'is-paused' : ''}">
+                          <div class="cls-adj-item-main">
+                            <div class="cls-adj-item-top">
+                              <span>-${escapeHtml(valLabel)}</span>
+                              <span class="cls-att-badge ${d.active === false ? 'is-warn' : 'is-ok'}">${escapeHtml(formatRecurrenceLabel(d))}</span>
+                              ${calc.missingSessions ? warnBangHtml() : `<span class="cls-mono-cell">(${escapeHtml(formatCurrencyCompact(calc.amount))}/st -> ${escapeHtml(formatCurrencyCompact(Math.max(0, discBaseFee - calc.amount)))})</span>`}
+                            </div>
+                            <div class="cls-adj-item-meta">${escapeHtml(formatScopeLabel(d))}${d.reason ? ` - ${escapeHtml(d.reason)}` : ''}</div>
+                          </div>
+                          <div class="cls-row-actions">
+                            <button type="button" class="cls-see-more-btn" data-disc-toggle="${escapeHtml(d.id)}" data-disc-next="${d.active === false ? '1' : '0'}">
+                              <span>${escapeHtml(d.active === false ? t('clsActiveTag') : t('clsPausedTag'))}</span>
+                            </button>
+                            <button type="button" class="cls-icon-ghost is-danger" data-del-disc="${escapeHtml(d.id)}" title="${escapeHtml(t('delete'))}">
+                              ${CLS_SVG.trash}
+                            </button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')
+              }
+            </div>
+          </section>
+
+          <section class="cls-adj-card">
+            <div class="cls-adj-head">
+              <div class="cls-adj-title">${escapeHtml(t('clsRefundsTitle'))}</div>
+            </div>
+            <form class="cls-adj-form" id="cls-refund-form">
+              <div class="cls-adj-row">
+                ${renderDkDropdownHtml({
+                  id: 'cls-ref-unit-dd',
+                  value: refundFormDraft.unit,
+                  options: unitOptions,
+                  placeholder: '$',
+                  fullWidth: true
+                })}
+                <input type="number" id="cls-ref-val" min="0" step="${refundFormDraft.unit === 'percent' ? '1' : '1000'}" value="${escapeHtml(refundFormDraft.value)}" placeholder="${refundFormDraft.unit === 'percent' ? '100' : '200000'}" required>
+                <input type="number" id="cls-ref-sessions" min="0" max="200" step="1" value="${escapeHtml(refundFormDraft.sessionsCount)}" placeholder="${escapeHtml(t('clsRefundSessionsPh'))}">
+              </div>
+              <div class="cls-adj-row-2">
+                <input type="text" id="cls-ref-period" maxlength="80" value="${escapeHtml(refundFormDraft.periodLabel || tuitionPeriodFilter)}" placeholder="${escapeHtml(t('clsRefundPeriodPh'))}" title="${escapeHtml(t('clsRefundPeriodPh'))}">
+                <div class="cls-date-wrap cls-ref-date-wrap">
+                  <div class="cls-date-input-box">
+                    <input type="text" id="cls-ref-date" readonly value="${escapeHtml(refundFormDraft.refundDate)}" placeholder="${escapeHtml(t('clsRefundDatePh'))}" title="${escapeHtml(t('clsRefundDatePh'))}" data-open-cal="refund-date">
+                    <button type="button" class="cls-date-cal-btn" data-open-cal="refund-date" aria-label="${escapeHtml(t('clsRefundDatePh'))}">${CLS_SVG.calendar}</button>
+                  </div>
+                  ${renderMiniCalendarHtml('refund-date', refundFormDraft.refundDate)}
+                </div>
+              </div>
+              <div class="cls-adj-footer">
+                <div class="cls-adj-scope">
+                  <label class="cls-adj-check">
+                    <input type="checkbox" id="cls-ref-all" ${refundFormDraft.applyAll ? 'checked' : ''}>
+                    <span>${escapeHtml(t('clsApplyAllStudents'))}</span>
+                  </label>
+                  ${
+                    !refundFormDraft.applyAll && classStudents.length > 0
+                      ? `<div class="cls-adj-stu-chips">
+                          ${classStudents.map((st) => {
+                            const on = refundFormDraft.studentIds.includes(st.id);
+                            return `<button type="button" class="cls-adj-stu-chip ${on ? 'is-on' : ''}" data-ref-stu="${escapeHtml(st.id)}">${escapeHtml(st.name)}</button>`;
+                          }).join('')}
+                        </div>`
+                      : ''
+                  }
+                </div>
+                <div class="cls-adj-row-2">
+                  <input type="text" id="cls-ref-reason" maxlength="240" value="${escapeHtml(refundFormDraft.reason)}" placeholder="${escapeHtml(t('clsReasonPh'))}">
+                  <button type="submit" class="cls-btn-primary cls-btn-sm" ${adjBusy ? 'disabled' : ''}>
+                    ${CLS_SVG.plus}
+                    <span>${escapeHtml(t('clsAddRefund'))}</span>
+                  </button>
+                </div>
+              </div>
+              ${
+                refPreview
+                  ? `<div class="cls-adj-preview">
+                      ${
+                        refPreview.missingSessions
+                          ? `<span>${warnBangHtml()} ${escapeHtml(t('clsNeedTotalSessions'))}</span>`
+                          : `<span>${refPreview.studentCount} student(s)</span><strong>Total refund: -${escapeHtml(formatCurrencyCompact(refPreview.totalAmount))}</strong>`
+                      }
+                    </div>`
+                  : ''
+              }
+            </form>
+            <div class="cls-adj-list">
+              ${
+                filteredRefunds.length === 0
+                  ? `<div class="cls-adj-item-meta">${escapeHtml(t('clsNoRefunds'))}</div>`
+                  : filteredRefunds.map((ref) => {
+                      const calc = computeRefundTotalForClass({
+                        refund: ref,
+                        cls,
+                        classStudents,
+                        classTuition: tuition.filter((r) => r.classId === cls.id)
+                      });
+                      const valLabel = ref.unit === 'percent' ? `${ref.value}%` : formatCurrencyCompact(ref.value);
+                      const sessLabel = ref.sessionsCount > 0 ? ` x ${ref.sessionsCount} session(s)` : '';
+                      const dt = formatDisplayDate(ref.refundDate) || ref.refundDate || '-';
+                      return `
+                        <div class="cls-adj-item">
+                          <div class="cls-adj-item-main">
+                            <div class="cls-adj-item-top">
+                              <span>-${escapeHtml(valLabel)}${escapeHtml(sessLabel)}</span>
+                              ${calc.missingSessions ? warnBangHtml() : `<strong class="cls-mono-cell">-${escapeHtml(formatCurrencyCompact(calc.totalAmount))}</strong>`}
+                              ${ref.periodLabel ? `<span class="cls-att-badge is-warn">${escapeHtml(ref.periodLabel)}</span>` : ''}
+                            </div>
+                            <div class="cls-adj-item-meta">${escapeHtml(dt)} - ${escapeHtml(formatScopeLabel(ref))}${ref.reason ? ` - ${escapeHtml(ref.reason)}` : ''}</div>
+                          </div>
+                          <div class="cls-row-actions">
+                            <button type="button" class="cls-icon-ghost is-danger" data-del-ref="${escapeHtml(ref.id)}" title="${escapeHtml(t('delete'))}">
+                              ${CLS_SVG.trash}
+                            </button>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')
+              }
+            </div>
+          </section>
+        </div>
 
         ${
           list.length === 0
@@ -1785,11 +2211,17 @@ export function mountClassesPresenter(
                           : (formatDisplayDate(item.dueDate) || item.dueDate || '-');
                         const nextStatus = item.status === 'paid' ? 'unpaid' : 'paid';
                         const toggleLabel = item.status === 'paid' ? t('clsUndoPaid') : t('clsMarkPaid');
+                        const hasDisc = Number(item.discountAmount || 0) > 0;
+                        const baseVal = Number(item.baseAmount || item.amount || 0);
                         return `
                           <tr class="cls-row">
                             <td><span class="cls-row-title">${escapeHtml(item.studentName || '-')}</span></td>
                             <td>${escapeHtml(item.periodLabel || '-')}</td>
-                            <td class="cls-mono-cell"><strong>${escapeHtml(formatCurrencyCompact(item.amount))}</strong></td>
+                            <td class="cls-mono-cell">
+                              ${hasDisc ? `<span class="cls-tui-strike">${escapeHtml(formatCurrencyCompact(baseVal))}</span>` : ''}
+                              <strong>${escapeHtml(formatCurrencyCompact(item.amount))}</strong>
+                              ${hasDisc ? `<div class="cls-adj-item-meta">-${escapeHtml(formatCurrencyCompact(item.discountAmount))}${item.discountNote ? ` (${escapeHtml(item.discountNote)})` : ''}</div>` : ''}
+                            </td>
                             <td class="cls-mono-cell cls-cell-muted">${escapeHtml(dateStr)}</td>
                             <td>${tuitionStatusBadge(tuitionStatus(item))}</td>
                             <td class="cls-col-actions">
@@ -2571,7 +3003,12 @@ export function mountClassesPresenter(
         const classStudents = students.filter((st) => Array.isArray(st.classIds) && st.classIds.includes(selCls.id));
         const studentId = resolveTuitionStudentId(classStudents);
         const periodLabel = String(rootEl.querySelector('#cls-tui-period')?.value || tuitionFormDraft.periodLabel || '').trim();
-        const amount = Number(rootEl.querySelector('#cls-tui-amount')?.value || tuitionFormDraft.amount || 0);
+        const billingUnit = computeBillingUnitAmount(selCls);
+        if (billingUnit.missingField || billingUnit.billAmount <= 0) {
+          window.alert(t(billingUnit.warningKey || 'clsNeedTotalFee'));
+          return;
+        }
+        const amount = billingUnit.billAmount;
         const dueRaw = String(rootEl.querySelector('#cls-tui-due')?.value || tuitionFormDraft.dueDate || '').trim();
         const dueIso = parseDisplayDateToIso(dueRaw);
         if (dueRaw && !dueIso) {
@@ -2636,9 +3073,260 @@ export function mountClassesPresenter(
           if (Array.isArray(res.scores)) scores = res.scores;
           if (Array.isArray(res.attendance)) attendance = res.attendance;
           if (Array.isArray(res.tuition)) tuition = res.tuition;
+          if (Array.isArray(res.discounts)) discounts = res.discounts;
+          if (Array.isArray(res.refunds)) refunds = res.refunds;
           render();
         } catch (err) {
           window.alert(err?.message || 'Cannot delete tuition record.');
+        }
+      });
+    });
+
+    const periodFilterWrap = rootEl.querySelector('.cls-tui-period-filter');
+    if (periodFilterWrap) {
+      bindDkDropdownsIn(periodFilterWrap, (ddId, val) => {
+        if (ddId === 'cls-tui-period-filter-dd') {
+          tuitionPeriodFilter = val || '';
+          refreshTableOnly();
+        }
+      });
+    }
+
+    const discountFormEl = rootEl.querySelector('#cls-discount-form');
+    if (discountFormEl) {
+      bindDkDropdownsIn(discountFormEl, (ddId, val) => {
+        if (ddId === 'cls-disc-unit-dd') {
+          discountFormDraft.unit = val === 'percent' ? 'percent' : 'amount';
+          refreshTableOnly();
+        } else if (ddId === 'cls-disc-rec-dd') {
+          discountFormDraft.recurrenceMode = val || 'every_course';
+          refreshTableOnly();
+        }
+      });
+      discountFormEl.querySelector('#cls-disc-val')?.addEventListener('input', (e) => {
+        discountFormDraft.value = e.target.value;
+      });
+      discountFormEl.querySelector('#cls-disc-val')?.addEventListener('change', () => refreshTableOnly());
+      discountFormEl.querySelector('#cls-disc-int')?.addEventListener('input', (e) => {
+        discountFormDraft.recurrenceInterval = e.target.value;
+      });
+      discountFormEl.querySelector('#cls-disc-int')?.addEventListener('change', () => refreshTableOnly());
+      discountFormEl.querySelector('#cls-disc-reason')?.addEventListener('input', (e) => {
+        discountFormDraft.reason = e.target.value;
+      });
+      discountFormEl.querySelector('#cls-disc-all')?.addEventListener('change', (e) => {
+        discountFormDraft.applyAll = Boolean(e.target.checked);
+        refreshTableOnly();
+      });
+      discountFormEl.querySelectorAll('[data-disc-stu]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const sid = chip.dataset.discStu || '';
+          if (!sid) return;
+          const set = new Set(discountFormDraft.studentIds);
+          if (set.has(sid)) set.delete(sid);
+          else set.add(sid);
+          discountFormDraft.studentIds = Array.from(set);
+          refreshTableOnly();
+        });
+      });
+      discountFormEl.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const selCls = getSelectedClass();
+        if (!selCls || adjBusy) return;
+        const value = Number(discountFormEl.querySelector('#cls-disc-val')?.value || discountFormDraft.value || 0);
+        const interval = Number(discountFormEl.querySelector('#cls-disc-int')?.value || discountFormDraft.recurrenceInterval || 1);
+        const reason = String(discountFormEl.querySelector('#cls-disc-reason')?.value || discountFormDraft.reason || '').trim();
+        adjBusy = true;
+        refreshTableOnly();
+        try {
+          const res = await saveDiscountItem({
+            classId: selCls.id,
+            unit: discountFormDraft.unit,
+            value,
+            recurrenceMode: discountFormDraft.recurrenceMode,
+            recurrenceInterval: interval,
+            applyAll: discountFormDraft.applyAll,
+            studentIds: discountFormDraft.studentIds,
+            reason
+          });
+          if (Array.isArray(res.discounts)) discounts = res.discounts;
+          if (Array.isArray(res.refunds)) refunds = res.refunds;
+          discountFormDraft = {
+            unit: 'amount',
+            value: '',
+            recurrenceMode: 'every_course',
+            recurrenceInterval: '1',
+            applyAll: true,
+            studentIds: [],
+            reason: ''
+          };
+          adjBusy = false;
+          render();
+        } catch (err) {
+          adjBusy = false;
+          window.alert(err?.message || 'Cannot save discount.');
+          refreshTableOnly();
+        }
+      });
+    }
+
+    rootEl.querySelectorAll('[data-disc-toggle]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.discToggle || '';
+        const nextActive = btn.dataset.discNext === '1';
+        if (!id) return;
+        try {
+          const res = await toggleDiscountItem(id, nextActive);
+          if (Array.isArray(res.discounts)) discounts = res.discounts;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot update discount.');
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('[data-del-disc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.delDisc || '';
+        if (!id) return;
+        try {
+          const res = await deleteDiscountItem(id);
+          if (Array.isArray(res.discounts)) discounts = res.discounts;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot delete discount.');
+        }
+      });
+    });
+
+    const refundFormEl = rootEl.querySelector('#cls-refund-form');
+    if (refundFormEl) {
+      bindDkDropdownsIn(refundFormEl, (ddId, val) => {
+        if (ddId === 'cls-ref-unit-dd') {
+          refundFormDraft.unit = val === 'percent' ? 'percent' : 'amount';
+          refreshTableOnly();
+        }
+      });
+      refundFormEl.querySelector('#cls-ref-val')?.addEventListener('input', (e) => {
+        refundFormDraft.value = e.target.value;
+      });
+      refundFormEl.querySelector('#cls-ref-val')?.addEventListener('change', () => refreshTableOnly());
+      refundFormEl.querySelector('#cls-ref-sessions')?.addEventListener('input', (e) => {
+        refundFormDraft.sessionsCount = e.target.value;
+      });
+      refundFormEl.querySelector('#cls-ref-sessions')?.addEventListener('change', () => refreshTableOnly());
+      refundFormEl.querySelector('#cls-ref-period')?.addEventListener('input', (e) => {
+        refundFormDraft.periodLabel = e.target.value;
+      });
+      refundFormEl.querySelectorAll('[data-open-cal="refund-date"]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openCalTarget = openCalTarget === 'refund-date' ? '' : 'refund-date';
+          if (openCalTarget) {
+            const curIso = parseDisplayDateToIso(refundFormDraft.refundDate);
+            const seed = curIso ? new Date(`${curIso}T00:00:00`) : new Date();
+            calViewYear = seed.getFullYear();
+            calViewMonth = seed.getMonth();
+          }
+          refreshTableOnly();
+        });
+      });
+      refundFormEl.querySelector('[data-cal-pop]')?.addEventListener('click', (e) => e.stopPropagation());
+      refundFormEl.querySelectorAll('[data-cal-nav]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const step = Number(btn.dataset.calNav || 0);
+          const shifted = new Date(calViewYear, calViewMonth + step, 1);
+          calViewYear = shifted.getFullYear();
+          calViewMonth = shifted.getMonth();
+          refreshTableOnly();
+        });
+      });
+      refundFormEl.querySelectorAll('[data-cal-pick="refund-date"]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          refundFormDraft.refundDate = btn.dataset.calVal || '';
+          openCalTarget = '';
+          refreshTableOnly();
+        });
+      });
+      refundFormEl.querySelector('#cls-ref-reason')?.addEventListener('input', (e) => {
+        refundFormDraft.reason = e.target.value;
+      });
+      refundFormEl.querySelector('#cls-ref-all')?.addEventListener('change', (e) => {
+        refundFormDraft.applyAll = Boolean(e.target.checked);
+        refreshTableOnly();
+      });
+      refundFormEl.querySelectorAll('[data-ref-stu]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const sid = chip.dataset.refStu || '';
+          if (!sid) return;
+          const set = new Set(refundFormDraft.studentIds);
+          if (set.has(sid)) set.delete(sid);
+          else set.add(sid);
+          refundFormDraft.studentIds = Array.from(set);
+          refreshTableOnly();
+        });
+      });
+      refundFormEl.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const selCls = getSelectedClass();
+        if (!selCls || adjBusy) return;
+        const value = Number(refundFormEl.querySelector('#cls-ref-val')?.value || refundFormDraft.value || 0);
+        const sessionsCount = Number(refundFormEl.querySelector('#cls-ref-sessions')?.value || refundFormDraft.sessionsCount || 0);
+        const periodLabel = String(refundFormEl.querySelector('#cls-ref-period')?.value || refundFormDraft.periodLabel || '').trim();
+        const dateRaw = String(refundFormEl.querySelector('#cls-ref-date')?.value || refundFormDraft.refundDate || '').trim();
+        const refundDate = parseDisplayDateToIso(dateRaw);
+        if (dateRaw && !refundDate) {
+          window.alert(getLang() === 'vi' ? 'Ngày không hợp lệ (dd/mm/yyyy).' : 'Invalid date format (dd/mm/yyyy).');
+          return;
+        }
+        const reason = String(refundFormEl.querySelector('#cls-ref-reason')?.value || refundFormDraft.reason || '').trim();
+        adjBusy = true;
+        refreshTableOnly();
+        try {
+          const res = await saveRefundItem({
+            classId: selCls.id,
+            unit: refundFormDraft.unit,
+            value,
+            sessionsCount,
+            periodLabel,
+            refundDate,
+            applyAll: refundFormDraft.applyAll,
+            studentIds: refundFormDraft.studentIds,
+            reason
+          });
+          if (Array.isArray(res.refunds)) refunds = res.refunds;
+          refundFormDraft = {
+            unit: 'amount',
+            value: '',
+            sessionsCount: '',
+            periodLabel: tuitionPeriodFilter,
+            refundDate: '',
+            applyAll: true,
+            studentIds: [],
+            reason: ''
+          };
+          adjBusy = false;
+          render();
+        } catch (err) {
+          adjBusy = false;
+          window.alert(err?.message || 'Cannot save refund.');
+          refreshTableOnly();
+        }
+      });
+    }
+
+    rootEl.querySelectorAll('[data-del-ref]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.delRef || '';
+        if (!id) return;
+        try {
+          const res = await deleteRefundItem(id);
+          if (Array.isArray(res.refunds)) refunds = res.refunds;
+          render();
+        } catch (err) {
+          window.alert(err?.message || 'Cannot delete refund.');
         }
       });
     });
@@ -2857,6 +3545,10 @@ export function mountClassesPresenter(
     classDraft.room = rootEl.querySelector('#cls-form-room')?.value || '';
     const feeEl = rootEl.querySelector('#cls-form-fee');
     if (feeEl) classDraft.feeAmount = feeEl.value || '';
+    const sessEl = rootEl.querySelector('#cls-form-sessions');
+    if (sessEl) classDraft.totalSessions = sessEl.value || '';
+    const monthsEl = rootEl.querySelector('#cls-form-months');
+    if (monthsEl) classDraft.billingMonths = monthsEl.value || '';
     classDraft.note = rootEl.querySelector('#cls-form-note')?.value || '';
     const archEl = rootEl.querySelector('#cls-form-archived');
     if (archEl) classDraft.archived = Boolean(archEl.checked);
@@ -2982,9 +3674,14 @@ export function mountClassesPresenter(
       rootEl.querySelector('#cls-form-end')?.addEventListener('input', (e) => formatTypedDateInput(e.target, e));
 
       bindDkDropdownsIn(rootEl.querySelector('#cls-drawer-panel'), (ddId, val) => {
-        if (ddId === 'cls-fee-cycle-dd') {
+        if (ddId === 'cls-fee-basis-dd') {
           collectClassFormIntoDraft();
-          classDraft.feeCycle = val || 'monthly';
+          classDraft.feeBasis = val === 'course' ? 'course' : 'month';
+          classDraft.feeCycle = classDraft.feeBasis === 'month' ? 'monthly' : (classDraft.feeCycle || 'course');
+          renderDrawerOnly();
+        } else if (ddId === 'cls-fee-cycle-dd') {
+          collectClassFormIntoDraft();
+          classDraft.feeCycle = val || 'course';
           renderDrawerOnly();
         }
       });
@@ -3609,7 +4306,7 @@ export function mountClassesPresenter(
       filterOpen = false;
       changed = true;
     }
-    if (!activeDrawer && openCalTarget === 'tuition-due') {
+    if (!activeDrawer && (openCalTarget === 'tuition-due' || openCalTarget === 'refund-date')) {
       openCalTarget = '';
       changed = true;
     }
@@ -3682,6 +4379,8 @@ export function mountClassesPresenter(
       scores = Array.isArray(data.scores) ? data.scores : [];
       attendance = Array.isArray(data.attendance) ? data.attendance : [];
       tuition = Array.isArray(data.tuition) ? data.tuition : [];
+      discounts = Array.isArray(data.discounts) ? data.discounts : [];
+      refunds = Array.isArray(data.refunds) ? data.refunds : [];
       loading = false;
       render();
     })

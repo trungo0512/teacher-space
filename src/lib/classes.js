@@ -182,7 +182,9 @@ export async function fetchClassesData() {
     students: Array.isArray(data.students) ? data.students : [],
     scores: Array.isArray(data.scores) ? data.scores : [],
     attendance: Array.isArray(data.attendance) ? data.attendance : [],
-    tuition: Array.isArray(data.tuition) ? data.tuition : []
+    tuition: Array.isArray(data.tuition) ? data.tuition : [],
+    discounts: Array.isArray(data.discounts) ? data.discounts : [],
+    refunds: Array.isArray(data.refunds) ? data.refunds : []
   };
 }
 
@@ -425,4 +427,65 @@ export async function deleteTuitionItem(id) {
     attendance: Array.isArray(data.attendance) ? data.attendance : [],
     tuition: Array.isArray(data.tuition) ? data.tuition : []
   };
+}
+
+export async function saveDiscountItem(payload) {
+  const resp = await dkFetch('/@api/discounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot save discount.');
+  }
+  return data;
+}
+
+export async function toggleDiscountItem(id, active) {
+  const resp = await dkFetch('/@api/discounts', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: String(id || ''), active: Boolean(active) })
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot update discount.');
+  }
+  return data;
+}
+
+export async function deleteDiscountItem(id) {
+  const resp = await dkFetch(`/@api/discounts?id=${encodeURIComponent(String(id || ''))}`, {
+    method: 'DELETE'
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot delete discount.');
+  }
+  return data;
+}
+
+export async function saveRefundItem(payload) {
+  const resp = await dkFetch('/@api/refunds', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot save refund.');
+  }
+  return data;
+}
+
+export async function deleteRefundItem(id) {
+  const resp = await dkFetch(`/@api/refunds?id=${encodeURIComponent(String(id || ''))}`, {
+    method: 'DELETE'
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Cannot delete refund.');
+  }
+  return data;
 }

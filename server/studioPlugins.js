@@ -4085,7 +4085,9 @@ function classesApiPlugin() {
           urlPath !== '/@api/scores/batch' &&
           urlPath !== '/@api/attendance' &&
           urlPath !== '/@api/attendance/batch' &&
-          urlPath !== '/@api/tuition' && urlPath !== '/@api/tuition/batch'
+          urlPath !== '/@api/tuition' && urlPath !== '/@api/tuition/batch' &&
+          urlPath !== '/@api/discounts' &&
+          urlPath !== '/@api/refunds'
         ) {
           return next();
         }
@@ -4331,6 +4333,79 @@ function classesApiPlugin() {
           } catch (err) {
             console.error('[SLIDE-DECK] tuition delete error:', err);
             sendJsonError(res, 500, 'Cannot delete tuition record.');
+          }
+          return;
+        }
+
+        if (urlPath === '/@api/discounts' && req.method === 'POST') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.saveDiscount(payload);
+              if (!result.ok) return sendJsonError(res, 400, result.error);
+              sendJsonOk(res, result);
+            } catch (err) {
+              console.error('[SLIDE-DECK] discount save error:', err);
+              sendJsonError(res, 500, 'Cannot save discount.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/discounts' && req.method === 'PUT') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['PUT'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.toggleDiscount(payload.id, payload.active);
+              if (!result.ok) return sendJsonError(res, 400, result.error);
+              sendJsonOk(res, result);
+            } catch (err) {
+              console.error('[SLIDE-DECK] discount update error:', err);
+              sendJsonError(res, 500, 'Cannot update discount.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/discounts' && req.method === 'DELETE') {
+          if (!guardRequest(req, res, { requireToken: true, allowedMethods: ['DELETE'] })) return;
+          const id = parsedUrl.searchParams.get('id') || '';
+          try {
+            const result = store.deleteDiscount(id);
+            if (!result.ok) return sendJsonError(res, 404, result.error);
+            sendJsonOk(res, result);
+          } catch (err) {
+            console.error('[SLIDE-DECK] discount delete error:', err);
+            sendJsonError(res, 500, 'Cannot delete discount.');
+          }
+          return;
+        }
+
+        if (urlPath === '/@api/refunds' && req.method === 'POST') {
+          if (!guardRequest(req, res, { requireToken: true, requireJson: true, allowedMethods: ['POST'] })) return;
+          readBoundedJson(req, res, (payload) => {
+            try {
+              const result = store.saveRefund(payload);
+              if (!result.ok) return sendJsonError(res, 400, result.error);
+              sendJsonOk(res, result);
+            } catch (err) {
+              console.error('[SLIDE-DECK] refund save error:', err);
+              sendJsonError(res, 500, 'Cannot save refund.');
+            }
+          });
+          return;
+        }
+
+        if (urlPath === '/@api/refunds' && req.method === 'DELETE') {
+          if (!guardRequest(req, res, { requireToken: true, allowedMethods: ['DELETE'] })) return;
+          const id = parsedUrl.searchParams.get('id') || '';
+          try {
+            const result = store.deleteRefund(id);
+            if (!result.ok) return sendJsonError(res, 404, result.error);
+            sendJsonOk(res, result);
+          } catch (err) {
+            console.error('[SLIDE-DECK] refund delete error:', err);
+            sendJsonError(res, 500, 'Cannot delete refund.');
           }
           return;
         }
